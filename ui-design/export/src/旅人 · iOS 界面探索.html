@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>旅人 · iOS 界面探索</title>
+<template id="__bundler_thumbnail">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect width="100" height="100" rx="20" fill="#0E7C66"/>
+    <path d="M30 68 L52 30 L60 52 L70 44 L74 68 Z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
+    <circle cx="50" cy="50" r="3" fill="#fff"/>
+  </svg>
+</template>
+<style>
+  html, body { margin: 0; padding: 0; background: #f0eee9; }
+</style>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" src="design-canvas.jsx"></script>
+<script type="text/babel" src="components/kit.jsx"></script>
+<script type="text/babel" src="screens/home.jsx"></script>
+<script type="text/babel" src="screens/create.jsx"></script>
+<script type="text/babel" src="screens/plan.jsx"></script>
+<script type="text/babel" src="screens/watch.jsx"></script>
+<script type="text/babel" src="screens/decide.jsx"></script>
+<script type="text/babel" src="screens/adjust.jsx"></script>
+<script type="text/babel" src="screens/journal.jsx"></script>
+
+<script type="text/babel">
+const { DesignCanvas, DCSection, DCArtboard, HomeA, HomeB, HomeC, CreateA, CreateB, CreateC, PlanA, PlanB, PlanC, WatchA, WatchB, WatchC, DecideA, DecideB, DecideC, JournalA, JournalB, JournalC, AdjustA, AdjustB } = window;
+const SCREEN = { borderRadius: 46, border: '7px solid #1c1a17', boxShadow: '0 14px 44px oklch(0.4 0.03 60 / 0.22)' };
+const W = 454, H = 970; // includes 7px bezel → 440×956 inner
+
+function App() {
+  return (
+    <DesignCanvas>
+      <DCSection id="home" title="首页 / 我的旅行" subtitle="A 杂志列表 · B 全幅封面流 · C 地图前置 + 进行中时间线">
+        <DCArtboard id="home-a" label="A · 杂志列表" width={W} height={H} style={SCREEN}><HomeA /></DCArtboard>
+        <DCArtboard id="home-b" label="B · 全幅封面流" width={W} height={H} style={SCREEN}><HomeB /></DCArtboard>
+        <DCArtboard id="home-c" label="C · 地图 + 时间线" width={W} height={H} style={SCREEN}><HomeC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="create" title="新建行程 · 出发地/目的地 + 风格标签" subtitle="A 分步表单 · B 对话式向导 · C 地图 route builder">
+        <DCArtboard id="create-a" label="A · 分步表单" width={W} height={H} style={SCREEN}><CreateA /></DCArtboard>
+        <DCArtboard id="create-b" label="B · 对话式向导" width={W} height={H} style={SCREEN}><CreateB /></DCArtboard>
+        <DCArtboard id="create-c" label="C · 地图 route builder" width={W} height={H} style={SCREEN}><CreateC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="plan" title="行程规划结果 · 每日路线 / 地图 / 攻略" subtitle="A 每日时间线 · B 地图 + 行程抽屉 · C 杂志跨页">
+        <DCArtboard id="plan-a" label="A · 每日时间线" width={W} height={H} style={SCREEN}><PlanA /></DCArtboard>
+        <DCArtboard id="plan-b" label="B · 地图 + 抽屉" width={W} height={H} style={SCREEN}><PlanB /></DCArtboard>
+        <DCArtboard id="plan-c" label="C · 杂志跨页" width={W} height={H} style={SCREEN}><PlanC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="watch" title="盯盘与价格预测" subtitle="A 预测详情（折线 + 阴影区间 + 建议下单）· B 盯盘列表 · C 低价日历">
+        <DCArtboard id="watch-a" label="A · 预测详情" width={W} height={H} style={SCREEN}><WatchA /></DCArtboard>
+        <DCArtboard id="watch-b" label="B · 盯盘列表" width={W} height={H} style={SCREEN}><WatchB /></DCArtboard>
+        <DCArtboard id="watch-c" label="C · 低价日历" width={W} height={H} style={SCREEN}><WatchC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="adjust" title="变更对话 · 旅途中调整行程" subtitle="A 全屏对话视图 · B 半屏抽屉（浮在行程上方）">
+        <DCArtboard id="adjust-a" label="A · 全屏对话" width={W} height={H} style={SCREEN}><AdjustA /></DCArtboard>
+        <DCArtboard id="adjust-b" label="B · 半屏抽屉" width={W} height={H} style={SCREEN}><AdjustB /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="decide" title="旅途中 · 重规划 + 决策辅助" subtitle="A 方案对比（取舍 + 推荐）· B 实时重规划 + 调整 diff · C 快速模式浮层">
+        <DCArtboard id="decide-a" label="A · 方案对比" width={W} height={H} style={SCREEN}><DecideA /></DCArtboard>
+        <DCArtboard id="decide-b" label="B · 重规划 diff" width={W} height={H} style={SCREEN}><DecideB /></DCArtboard>
+        <DCArtboard id="decide-c" label="C · 快速浮层" width={W} height={H} style={SCREEN}><DecideC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="journal" title="旅后打卡 + 游记" subtitle="A 打卡清单（@地点/@人物 + 配图）· B 照片批量归类（EXIF + 隐私脱敏）· C 游记编辑 + 分享">
+        <DCArtboard id="journal-a" label="A · 打卡清单" width={W} height={H} style={SCREEN}><JournalA /></DCArtboard>
+        <DCArtboard id="journal-b" label="B · 照片归类" width={W} height={H} style={SCREEN}><JournalB /></DCArtboard>
+        <DCArtboard id="journal-c" label="C · 游记 + 分享" width={W} height={H} style={SCREEN}><JournalC /></DCArtboard>
+      </DCSection>
+    </DesignCanvas>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

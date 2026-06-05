@@ -39,14 +39,27 @@ const SectionLabel = ({ children, hint }) => (
 );
 
 // ───────────────────────── A · 分步表单 ─────────────────────────
+function Stepper({ value = 2, unit = '人' }) {
+  const btn = { width: 30, height: 30, borderRadius: 9, border: '1px solid var(--hairline-2)', background: 'var(--paper)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 };
+  return (
+    <div style={{ background: 'var(--card)', border: '1px solid var(--hairline)', borderRadius: 14, padding: '7px 9px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <button style={btn}><Icon name="minus" size={16} color="var(--ink-2)" stroke={2.2} /></button>
+      <span style={{ fontSize: 15.5, fontWeight: 600 }}>{value}<span style={{ fontSize: 12.5, color: 'var(--ink-3)', fontWeight: 500, marginLeft: 3 }}>{unit}</span></span>
+      <button style={btn}><Icon name="plus" size={16} color="var(--brand-deep)" stroke={2.2} /></button>
+    </div>
+  );
+}
+
 function CreateA() {
   const themes = ['自然风光', '美食探店', '历史古迹', '摄影出片', '户外徒步', '人文艺术', '夜生活', '温泉康养'];
-  const active = ['自然风光', '美食探店', '摄影出片'];
+  const activeThemes = ['自然风光', '美食探店', '摄影出片'];
+  const transport = [['飞机', 'plane'], ['轨道', 'train'], ['水路', 'sailboat'], ['公路', 'car'], ['推荐', 'sparkles']];
+  const stay = [['酒店', 'bed'], ['民宿', 'home'], ['推荐', 'sparkles']];
   return (
     <CreateShell title="新建行程" footer={<PrimaryBtn>生成攻略</PrimaryBtn>}>
       <div style={{ padding: '6px 22px 0' }}>
         {/* route */}
-        <div style={{ background: 'var(--card)', borderRadius: 18, padding: '6px 16px', border: '1px solid var(--hairline)', marginBottom: 22 }}>
+        <div style={{ background: 'var(--card)', borderRadius: 18, padding: '6px 16px', border: '1px solid var(--hairline)', marginBottom: 20 }}>
           {[
             { ic: 'navigation', c: 'var(--brand)', lab: '出发地', v: '上海（当前定位）', sub: true },
             { ic: 'mapPin', c: 'var(--terra)', lab: '目的地', v: '大阪 · 京都 · 奈良' },
@@ -64,7 +77,7 @@ function CreateA() {
 
         {/* 节奏 */}
         <SectionLabel hint="继承上次">节奏</SectionLabel>
-        <div style={{ marginBottom: 24 }}>
+        <div style={{ marginBottom: 20 }}>
           <div style={{ position: 'relative', height: 8, background: 'var(--paper-2)', borderRadius: 4, margin: '14px 6px 10px' }}>
             <div style={{ position: 'absolute', left: 0, width: '52%', height: '100%', borderRadius: 4, background: 'var(--brand)' }} />
             <div style={{ position: 'absolute', left: '52%', top: '50%', transform: 'translate(-50%,-50%)', width: 24, height: 24, borderRadius: 12, background: '#fff', border: '2px solid var(--brand)', boxShadow: '0 2px 8px rgba(0,0,0,.18)' }} />
@@ -76,17 +89,27 @@ function CreateA() {
 
         {/* 主题 */}
         <SectionLabel hint="多选">主题</SectionLabel>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9, marginBottom: 24 }}>
-          {themes.map((t) => <Chip key={t} active={active.includes(t)}>{t}</Chip>)}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
+          {themes.map((t) => <Chip key={t} size="sm" active={activeThemes.includes(t)}>{t}</Chip>)}
         </div>
 
-        {/* 同行 + 预算 */}
-        <div style={{ display: 'flex', gap: 12, marginBottom: 20 }}>
+        {/* 交通偏好 */}
+        <SectionLabel hint="单选">交通偏好</SectionLabel>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
+          {transport.map(([t, ic]) => <Chip key={t} size="sm" icon={ic} active={t === '飞机'}>{t}</Chip>)}
+        </div>
+
+        {/* 住宿偏好 */}
+        <SectionLabel hint="单选">住宿偏好</SectionLabel>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
+          {stay.map(([t, ic]) => <Chip key={t} size="sm" icon={ic} active={t === '民宿'}>{t}</Chip>)}
+        </div>
+
+        {/* 总人数 + 预算 */}
+        <div style={{ display: 'flex', gap: 12, marginBottom: 18 }}>
           <div style={{ flex: 1 }}>
-            <SectionLabel>同行人</SectionLabel>
-            <div style={{ background: 'var(--card)', border: '1px solid var(--hairline)', borderRadius: 14, padding: '13px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 14.5, fontWeight: 600 }}>情侣</span><Icon name="chevronDown" size={17} color="var(--ink-3)" />
-            </div>
+            <SectionLabel>总人数</SectionLabel>
+            <Stepper value={2} unit="人" />
           </div>
           <div style={{ flex: 1 }}>
             <SectionLabel>预算</SectionLabel>
