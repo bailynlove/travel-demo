@@ -138,9 +138,9 @@ function HomeIndicator({ dark = false }) {
 function TabBar({ active = 'home', items }) {
   const tabs = items || [
     { key: 'home', icon: 'home', label: '首页' },
-    { key: 'explore', icon: 'compass', label: '发现' },
-    { key: 'create', icon: 'plus', label: '', big: true },
     { key: 'watch', icon: 'gauge', label: '盯盘' },
+    { key: 'create', icon: 'plus', label: '', big: true },
+    { key: 'journal', icon: 'bookmark', label: '游记' },
     { key: 'me', icon: 'user', label: '我的' },
   ];
   return (

@@ -28,10 +28,11 @@
 <script type="text/babel" src="screens/plan.jsx"></script>
 <script type="text/babel" src="screens/watch.jsx"></script>
 <script type="text/babel" src="screens/decide.jsx"></script>
+<script type="text/babel" src="screens/adjust.jsx"></script>
 <script type="text/babel" src="screens/journal.jsx"></script>
 
 <script type="text/babel">
-const { DesignCanvas, DCSection, DCArtboard, HomeA, HomeB, HomeC, CreateA, CreateB, CreateC, PlanA, PlanB, PlanC, WatchA, WatchB, WatchC, DecideA, DecideB, DecideC, JournalA, JournalB, JournalC } = window;
+const { DesignCanvas, DCSection, DCArtboard, HomeA, HomeB, HomeC, CreateA, CreateB, CreateC, PlanA, PlanB, PlanC, WatchA, WatchB, WatchC, DecideA, DecideB, DecideC, JournalA, JournalB, JournalC, AdjustA, AdjustB } = window;
 const SCREEN = { borderRadius: 46, border: '7px solid #1c1a17', boxShadow: '0 14px 44px oklch(0.4 0.03 60 / 0.22)' };
 const W = 454, H = 970; // includes 7px bezel → 440×956 inner
 
@@ -60,6 +61,11 @@ function App() {
         <DCArtboard id="watch-a" label="A · 预测详情" width={W} height={H} style={SCREEN}><WatchA /></DCArtboard>
         <DCArtboard id="watch-b" label="B · 盯盘列表" width={W} height={H} style={SCREEN}><WatchB /></DCArtboard>
         <DCArtboard id="watch-c" label="C · 低价日历" width={W} height={H} style={SCREEN}><WatchC /></DCArtboard>
+      </DCSection>
+
+      <DCSection id="adjust" title="变更对话 · 旅途中调整行程" subtitle="A 全屏对话视图 · B 半屏抽屉（浮在行程上方）">
+        <DCArtboard id="adjust-a" label="A · 全屏对话" width={W} height={H} style={SCREEN}><AdjustA /></DCArtboard>
+        <DCArtboard id="adjust-b" label="B · 半屏抽屉" width={W} height={H} style={SCREEN}><AdjustB /></DCArtboard>
       </DCSection>
 
       <DCSection id="decide" title="旅途中 · 重规划 + 决策辅助" subtitle="A 方案对比（取舍 + 推荐）· B 实时重规划 + 调整 diff · C 快速模式浮层">

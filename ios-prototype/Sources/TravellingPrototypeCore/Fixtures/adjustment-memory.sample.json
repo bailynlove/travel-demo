@@ -1,0 +1,17 @@
+[
+  {
+    "id": "sample-preserve-fushimi-sunset",
+    "tripTitle": "关西の初夏",
+    "dayTitle": "第 3 天 · 京都东山",
+    "triggerContext": "清水寺 · 14:20 · 原计划 13:30 离开 · 已超 50 分钟",
+    "userReason": "多逛了约 1 小时，现在 14:20，还想去伏见稻荷追日落",
+    "removedStops": ["二年坂 · 三年坂"],
+    "compressedStops": ["京豆庵 汤豆腐"],
+    "keptStops": ["清水寺", "伏见稻荷大社"],
+    "acceptedRouteSummary": "删除二年坂午后闲逛，午餐压缩至 30 分钟，保留伏见稻荷 17:00 到达追日落。",
+    "preferenceSignals": [
+      "time_short_remove_lower_priority_wandering",
+      "compress_meal_to_preserve_sunset_anchor"
+    ]
+  }
+]

@@ -36,7 +36,8 @@ function DayTabs({ active = 2 }) {
 
 // ───────────────────────── A · 每日时间线 ─────────────────────────
 function PlanA() {
-  const stops = [
+  const [editing, setEditing] = React.useState(false);
+  const initStops = [
     { time: '09:00', type: '景点', name: '清水寺', dur: '1.5h', tone: 'terra', meta: '建议早到避人 · ¥40', watch: true },
     { trans: '步行 12 分 · 800m' },
     { time: '11:00', type: '景点', name: '二年坂 · 三年坂', dur: '1h', tone: 'sand', meta: '老街 · 摄影出片' },
@@ -44,29 +45,66 @@ function PlanA() {
     { trans: '公交 18 分' },
     { time: '15:00', type: '景点', name: '伏见稻荷大社', dur: '2h', tone: 'terra', meta: '千本鸟居' },
   ];
+  const [stops, setStops] = React.useState(initStops);
+
+  function removeStop(idx) {
+    // remove the stop and any adjacent trans row
+    setStops(prev => {
+      const next = [...prev];
+      next.splice(idx, 1);
+      // if the item before is a trans, also remove it
+      if (idx > 0 && next[idx - 1] && next[idx - 1].trans) next.splice(idx - 1, 1);
+      return next;
+    });
+  }
+
   return (
-    <div className="lr-screen" style={{ width: '100%', height: '100%', background: 'var(--paper)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div className="lr-screen" style={{ width: '100%', height: '100%', background: editing ? 'var(--paper-2)' : 'var(--paper)', display: 'flex', flexDirection: 'column', overflow: 'hidden', transition: 'background .2s' }}>
       <StatusBar />
       <PlanHeaderBar title="关西の初夏" sub="6 天 · 已就近优化" />
       <DayTabs active={2} />
-      <div style={{ padding: '12px 20px 0', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12, gap: 10 }}>
+
+      <div style={{ padding: '12px 20px 0', overflow: 'hidden', flex: 1, display: 'flex', flexDirection: 'column' }}>
+        {/* row: title + edit toggle */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10 }}>
           <h2 className="lr-serif" style={{ fontSize: 19, fontWeight: 600, margin: 0, whiteSpace: 'nowrap' }}>第 3 天 · 京都东山</h2>
-          <span className="lr-tnum" style={{ fontSize: 12, color: 'var(--ink-3)', flexShrink: 0, whiteSpace: 'nowrap' }}>约 6.5h · ¥120</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {!editing && <span className="lr-tnum" style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>约 6.5h · ¥120</span>}
+            <button onClick={() => setEditing(e => !e)} style={{
+              display: 'flex', alignItems: 'center', gap: 5, border: editing ? 'none' : '1.5px solid var(--hairline-2)',
+              background: editing ? 'var(--brand)' : 'var(--card)', color: editing ? '#fff' : 'var(--ink-2)',
+              fontFamily: 'var(--sans)', fontSize: 13, fontWeight: 600, padding: '7px 13px', borderRadius: 999, flexShrink: 0,
+              boxShadow: editing ? '0 4px 12px color-mix(in oklch, var(--brand) 30%, transparent)' : 'none', transition: 'all .15s',
+            }}>
+              <Icon name={editing ? 'check' : 'sliders'} size={14} color={editing ? '#fff' : 'var(--ink-2)'} stroke={2.1} />
+              {editing ? '完成' : '编辑'}
+            </button>
+          </div>
         </div>
-        <div>
+
+        {/* stops list */}
+        <div style={{ flex: 1, overflow: 'hidden' }}>
           {stops.map((s, i) => s.trans ? (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '2px 0 2px 9px', margin: '2px 0' }}>
-              <div style={{ width: 2, height: 26, background: 'var(--hairline-2)', borderLeft: '2px dashed var(--hairline-2)' }} />
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '2px 0 2px 9px', margin: '2px 0', opacity: editing ? 0.45 : 1 }}>
+              <div style={{ width: 2, height: 26, borderLeft: '2px dashed var(--hairline-2)' }} />
               <Icon name="navigation" size={13} color="var(--ink-3)" />
               <span style={{ fontSize: 12, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>{s.trans}</span>
             </div>
           ) : (
-            <div key={i} style={{ display: 'flex', gap: 13, marginBottom: 12 }}>
-              <div className="lr-tnum" style={{ width: 40, flexShrink: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink-2)', paddingTop: 14, textAlign: 'right' }}>{s.time}</div>
-              <div style={{ flex: 1, background: 'var(--card)', borderRadius: 16, border: '1px solid var(--hairline)', padding: 11, display: 'flex', gap: 12, alignItems: 'center' }}>
+            <div key={i} style={{ display: 'flex', gap: 13, marginBottom: 10, alignItems: 'center' }}>
+              {/* drag handle in edit mode */}
+              {editing && (
+                <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 3, paddingTop: 2, opacity: 0.5 }}>
+                  {[0,1,2].map(j => <div key={j} style={{ width: 14, height: 2, borderRadius: 1, background: 'var(--ink-3)' }} />)}
+                </div>
+              )}
+              {!editing && <div className="lr-tnum" style={{ width: 40, flexShrink: 0, fontSize: 13, fontWeight: 600, color: 'var(--ink-2)', paddingTop: 14, textAlign: 'right' }}>{s.time}</div>}
+              <div style={{ flex: 1, background: 'var(--card)', borderRadius: 16,
+                border: editing ? '1.5px solid var(--hairline-2)' : '1px solid var(--hairline)',
+                padding: 11, display: 'flex', gap: 12, alignItems: 'center' }}>
                 <Photo label="" height={54} style={{ width: 54, flexShrink: 0 }} radius={12} tone={s.tone}><div /></Photo>
                 <div style={{ flex: 1, minWidth: 0 }}>
+                  {editing && <div className="lr-tnum" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{s.time}</div>}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Icon name={transIcon[s.type]} size={14} color="var(--terra)" stroke={2} />
                     <span style={{ fontSize: 11, color: 'var(--ink-3)', fontWeight: 600 }}>{s.type} · {s.dur}</span>
@@ -76,10 +114,27 @@ function PlanA() {
                     {s.verified && <Icon name="checkCircle" size={13} color="var(--brand)" stroke={2} />}{s.meta}
                   </div>
                 </div>
-                {s.watch && <div style={{ alignSelf: 'flex-start' }}><Icon name="gauge" size={18} color="var(--brand)" /></div>}
+                {!editing && s.watch && <div style={{ alignSelf: 'flex-start' }}><Icon name="gauge" size={18} color="var(--brand)" /></div>}
+                {editing && (
+                  <button onClick={() => removeStop(i)} style={{ width: 28, height: 28, borderRadius: 14, border: 'none', background: 'var(--terra)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon name="x" size={14} color="#fff" stroke={2.4} />
+                  </button>
+                )}
               </div>
             </div>
           ))}
+
+          {/* 编辑模式：加地点 + 对话调整 */}
+          {editing && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+              <button style={{ width: '100%', border: '1.5px dashed var(--hairline-2)', background: 'transparent', color: 'var(--brand-deep)', fontFamily: 'var(--sans)', fontSize: 14.5, fontWeight: 600, padding: '13px', borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                <Icon name="plus" size={18} color="var(--brand-deep)" stroke={2.2} />加入地点
+              </button>
+              <button style={{ width: '100%', border: 'none', background: 'var(--brand-tint)', color: 'var(--brand-deep)', fontFamily: 'var(--sans)', fontSize: 14.5, fontWeight: 600, padding: '13px', borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, borderTop: '1.5px solid var(--brand-tint-2)' }}>
+                <Icon name="sparkles" size={17} color="var(--brand-deep)" stroke={2} />对话调整 · 连接旅途变更
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

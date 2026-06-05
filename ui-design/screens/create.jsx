@@ -81,7 +81,7 @@ function CreateA() {
         </div>
 
         {/* 同行 + 预算 */}
-        <div style={{ display: 'flex', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 12, marginBottom: 20 }}>
           <div style={{ flex: 1 }}>
             <SectionLabel>同行人</SectionLabel>
             <div style={{ background: 'var(--card)', border: '1px solid var(--hairline)', borderRadius: 14, padding: '13px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -94,6 +94,28 @@ function CreateA() {
               <span style={{ fontSize: 14.5, fontWeight: 600 }}>舒适</span><Icon name="chevronDown" size={17} color="var(--ink-3)" />
             </div>
           </div>
+        </div>
+
+        {/* 可选补充描述 */}
+        <SectionLabel hint="可选">补充描述</SectionLabel>
+        <div style={{ background: 'var(--card)', border: '1px solid var(--hairline)', borderRadius: 14, padding: '13px 14px', marginBottom: 14 }}>
+          <div style={{ fontSize: 14.5, color: 'var(--ink-3)', lineHeight: 1.55 }}>
+            想法、特殊需求、不想去的地方…随便写
+          </div>
+          <div style={{ height: 52 }} />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--hairline)', marginTop: 8, paddingTop: 8 }}>
+            <span className="lr-tnum" style={{ fontSize: 12, color: 'var(--ink-3)' }}>0 / 200</span>
+          </div>
+        </div>
+
+        {/* 没思路？去对话 */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: '4px 0 2px' }}>
+          <div style={{ flex: 1, height: 1, background: 'var(--hairline)' }} />
+          <button style={{ display: 'flex', alignItems: 'center', gap: 7, border: '1.5px solid var(--hairline-2)', background: 'var(--card)', color: 'var(--brand-deep)', fontFamily: 'var(--sans)', fontSize: 13.5, fontWeight: 600, padding: '9px 16px', borderRadius: 999, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            <Icon name="compass" size={16} color="var(--brand-deep)" stroke={2} />
+            没思路？去对话～
+          </button>
+          <div style={{ flex: 1, height: 1, background: 'var(--hairline)' }} />
         </div>
       </div>
     </CreateShell>

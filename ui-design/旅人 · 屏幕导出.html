@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>旅人 · 屏幕导出</title>
+<template id="__bundler_thumbnail">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect width="100" height="100" rx="20" fill="#0E7C66"/>
+    <path d="M30 68 L52 30 L60 52 L70 44 L74 68 Z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
+    <circle cx="50" cy="50" r="3" fill="#fff"/>
+  </svg>
+</template>
+<style>
+  html, body { margin: 0; padding: 0; background: #2a2620; }
+  #stage { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+  /* #world carries the fit-to-viewport scale; the exporter resets it to native size */
+  #world { position: absolute; top: 0; left: 0; width: 1560px; height: 1000px; transform-origin: top left; }
+  #world[noscale] { transform: none !important; }
+  .slide {
+    position: absolute; inset: 0; display: none;
+    width: 1560px; height: 1000px;
+    background: var(--paper);
+  }
+  .slide.active { display: flex; }
+  .nav { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 50;
+    display: flex; gap: 12px; align-items: center; background: rgba(20,18,15,.7); backdrop-filter: blur(10px);
+    padding: 8px 14px; border-radius: 999px; color: #fff; font-family: system-ui, sans-serif; }
+  .nav button { border: none; background: rgba(255,255,255,.14); color: #fff; width: 36px; height: 36px;
+    border-radius: 18px; font-size: 17px; cursor: pointer; }
+  .nav span { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 54px; text-align: center; }
+</style>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="stage"><div id="world"></div></div>
+<div class="nav">
+  <button onclick="goToSlide(__cur-1)">‹</button>
+  <span id="navlabel">1 / 18</span>
+  <button onclick="goToSlide(__cur+1)">›</button>
+</div>
+
+<script type="text/babel" src="components/kit.jsx"></script>
+<script type="text/babel" src="screens/home.jsx"></script>
+<script type="text/babel" src="screens/create.jsx"></script>
+<script type="text/babel" src="screens/plan.jsx"></script>
+<script type="text/babel" src="screens/watch.jsx"></script>
+<script type="text/babel" src="screens/decide.jsx"></script>
+<script type="text/babel" src="screens/journal.jsx"></script>
+
+<script type="text/babel">
+const { HomeA, HomeB, HomeC, CreateA, CreateB, CreateC, PlanA, PlanB, PlanC, WatchA, WatchB, WatchC, DecideA, DecideB, DecideC, JournalA, JournalB, JournalC } = window;
+
+const SLIDES = [
+  { sec: '首页 / 我的旅行', lab: 'A · 杂志列表', desc: '即将出发大卡 + 盯盘提示，下方我的旅行列表', C: HomeA },
+  { sec: '首页 / 我的旅行', lab: 'B · 全幅封面流', desc: '杂志式全幅封面，按状态分盯盘 / 规划 / 游记', C: HomeB },
+  { sec: '首页 / 我的旅行', lab: 'C · 地图 + 时间线', desc: '地图前置，进行中行程的当前进度时间线', C: HomeC },
+  { sec: '新建行程', lab: 'A · 分步表单', desc: '出发地/目的地 + 节奏滑杆 + 主题多选 + 同行/预算', C: CreateA },
+  { sec: '新建行程', lab: 'B · 对话式向导', desc: '对话引导填写，气泡内嵌风格标签选择卡', C: CreateB },
+  { sec: '新建行程', lab: 'C · 地图 route builder', desc: '地图上添加途径点，就近排序 + 风格标签', C: CreateC },
+  { sec: '行程规划结果', lab: 'A · 每日时间线', desc: '按时段排布景点/餐厅/住宿，含交通段与已验证标记', C: PlanA },
+  { sec: '行程规划结果', lab: 'B · 地图 + 行程抽屉', desc: '地图标号路线 + 可筛选的停留点抽屉', C: PlanB },
+  { sec: '行程规划结果', lab: 'C · 杂志跨页', desc: '全幅封面 + 上午/午后分段的杂志式攻略', C: PlanC },
+  { sec: '盯盘与价格预测', lab: 'A · 预测详情', desc: '折线 + 阴影波动区间 + 建议下单时段高亮 + 置信度', C: WatchA },
+  { sec: '盯盘与价格预测', lab: 'B · 盯盘列表', desc: '多项监控 + 迷你走势 + 已省金额汇总', C: WatchB },
+  { sec: '盯盘与价格预测', lab: 'C · 低价日历', desc: '月历价格热力图，越绿越便宜 + 最低日提示', C: WatchC },
+  { sec: '旅途中 · 重规划 + 决策', lab: 'A · 方案对比', desc: '取舍要点 ✓/✗ + 推荐标记，由你做最终决定', C: DecideA },
+  { sec: '旅途中 · 重规划 + 决策', lab: 'B · 重规划 diff', desc: '地图重算 + 删除/新增/顺序调整 diff，回喂偏好', C: DecideB },
+  { sec: '旅途中 · 重规划 + 决策', lab: 'C · 快速浮层', desc: '旅途中即时双方案对比浮层', C: DecideC },
+  { sec: '旅后打卡 + 游记', lab: 'A · 打卡清单', desc: '时间线打卡，展开写想法 + @地点/@人物 + 配图', C: JournalA },
+  { sec: '旅后打卡 + 游记', lab: 'B · 照片批量归类', desc: 'EXIF 位置+时间自动归类，无定位兜底 + 隐私脱敏', C: JournalB },
+  { sec: '旅后打卡 + 游记', lab: 'C · 游记 + 分享', desc: '地点烙印封面 + @提及正文 + 拼图模板一键分享', C: JournalC },
+];
+
+const PHONE = { width: 440, height: 956, borderRadius: 46, border: '7px solid #1c1a17', boxShadow: '0 18px 50px oklch(0.35 0.03 60 / 0.28)', overflow: 'hidden', flexShrink: 0 };
+
+function Slide({ s, i }) {
+  return (
+    <div style={{ flex: 1, display: 'flex', alignItems: 'center', padding: '0 90px', gap: 80 }}>
+      {/* caption */}
+      <div style={{ flex: 1, fontFamily: 'var(--sans)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 26 }}>
+          <div style={{ width: 30, height: 30, borderRadius: 9, background: 'var(--brand)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <svg width="18" height="18" viewBox="0 0 100 100"><path d="M30 68 L52 30 L60 52 L70 44 L74 68 Z" fill="none" stroke="#fff" strokeWidth="6" strokeLinejoin="round"/></svg>
+          </div>
+          <span className="lr-serif" style={{ fontSize: 19, fontWeight: 600, color: 'var(--ink)' }}>旅人</span>
+        </div>
+        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-3)', letterSpacing: '0.14em', marginBottom: 14 }}>{s.sec.toUpperCase ? s.sec : s.sec}</div>
+        <h1 className="lr-serif" style={{ fontSize: 52, fontWeight: 600, color: 'var(--ink)', margin: '0 0 18px', lineHeight: 1.15, letterSpacing: '0.01em' }}>{s.lab}</h1>
+        <p style={{ fontSize: 20, color: 'var(--ink-2)', lineHeight: 1.7, margin: 0, maxWidth: 460, textWrap: 'pretty' }}>{s.desc}</p>
+        <div className="lr-tnum" style={{ fontSize: 15, color: 'var(--ink-3)', marginTop: 40, fontFamily: 'var(--mono)' }}>{String(i + 1).padStart(2, '0')} / 18</div>
+      </div>
+      {/* phone */}
+      <div style={PHONE}><s.C /></div>
+    </div>
+  );
+}
+
+// render every slide once into its own .slide div, inside #world
+const world = document.getElementById('world');
+SLIDES.forEach((s, i) => {
+  const d = document.createElement('div');
+  d.className = 'slide' + (i === 0 ? ' active' : '');
+  d.dataset.screenLabel = String(i + 1).padStart(2, '0');
+  world.appendChild(d);
+  ReactDOM.createRoot(d).render(<Slide s={s} i={i} />);
+});
+
+window.__cur = 0;
+window.goToSlide = (n) => {
+  const slides = [...document.querySelectorAll('.slide')];
+  n = (n + slides.length) % slides.length;
+  slides.forEach((el, i) => el.classList.toggle('active', i === n));
+  window.__cur = n;
+  document.getElementById('navlabel').textContent = (n + 1) + ' / ' + slides.length;
+  try { localStorage.setItem('lr-export-slide', n); } catch (e) {}
+};
+
+// scale-to-fit: scale #world (the exporter resets #world to native size before capture)
+function fit() {
+  const w = document.getElementById('world');
+  if (w.hasAttribute('noscale')) return;
+  const sw = window.innerWidth, sh = window.innerHeight;
+  const k = Math.min(sw / 1560, sh / 1000);
+  w.style.transform = `translate(${(sw - 1560 * k) / 2}px, ${(sh - 1000 * k) / 2}px) scale(${k})`;
+}
+window.addEventListener('resize', fit);
+setTimeout(fit, 100);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') goToSlide(window.__cur + 1);
+  if (e.key === 'ArrowLeft') goToSlide(window.__cur - 1);
+});
+
+try { const saved = +localStorage.getItem('lr-export-slide'); if (saved) setTimeout(() => goToSlide(saved), 120); } catch (e) {}
+</script>
+</body>
+</html>
