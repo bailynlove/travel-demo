@@ -1,0 +1,10 @@
+{
+  "name": "travelling-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "旅人 薄后端（无 LLM）：调度 / 官方API proxy / 价格采集 / 推送 / 同步。见 docs/adr/0002。",
+  "scripts": {
+    "test": "node --test"
+  }
+}

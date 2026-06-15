@@ -1,0 +1,53 @@
+{
+  "title": "打卡 · 第 3 天",
+  "subtitle": "京都东山 · 6 月 26 日",
+  "progressText": "3 / 5",
+  "stops": [
+    {
+      "id": "kiyomizu",
+      "name": "清水寺",
+      "time": "09:00",
+      "tone": "terra",
+      "done": true,
+      "open": false,
+      "photoTones": []
+    },
+    {
+      "id": "ninenzaka",
+      "name": "二年坂 · 三年坂",
+      "time": "11:00",
+      "tone": "sand",
+      "done": true,
+      "open": true,
+      "note": "石板坂道上人很多，和 @阿 May 在 @三年坂 吃了抹茶可丽饼",
+      "photoTones": ["sand", "terra"]
+    },
+    {
+      "id": "tofu-lunch",
+      "name": "京豆庵 汤豆腐",
+      "time": "12:30",
+      "tone": "sage",
+      "done": true,
+      "open": false,
+      "photoTones": []
+    },
+    {
+      "id": "fushimi-inari",
+      "name": "伏见稻荷大社",
+      "time": "15:00",
+      "tone": "terra",
+      "done": false,
+      "open": false,
+      "photoTones": []
+    },
+    {
+      "id": "kamogawa-night",
+      "name": "鸭川夜色",
+      "time": "19:00",
+      "tone": "sky",
+      "done": false,
+      "open": false,
+      "photoTones": []
+    }
+  ]
+}

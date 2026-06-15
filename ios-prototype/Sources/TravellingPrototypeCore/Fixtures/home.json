@@ -1,0 +1,44 @@
+{
+  "dateWeatherText": "六月 · 上海多云",
+  "greeting": "你好，准备出发",
+  "upcoming": {
+    "title": "关西の初夏",
+    "subtitle": "大阪 · 京都 · 奈良 · 6 天",
+    "badgeTitle": "盯盘中",
+    "countdownNumber": "12",
+    "countdownUnit": "天后",
+    "watchTitle": "机票较昨日 ↓ ¥220",
+    "watchSubtitle": "建议 6/12-6/15 下单 · 置信中",
+    "themeColorToken": "kansaiEarlySummerCover"
+  },
+  "tripCountText": "全部 8",
+  "trips": [
+    {
+      "id": "dianxi-loop",
+      "title": "滇西环线",
+      "subtitle": "大理 · 丽江 · 香格里拉",
+      "note": "第 3 天 / 8",
+      "badge": "行程中",
+      "tone": "sage",
+      "badgeTone": "sage"
+    },
+    {
+      "id": "moganshan-weekend",
+      "title": "周末·莫干山",
+      "subtitle": "裸心谷 · 露营",
+      "note": "已写游记",
+      "badge": "已完成",
+      "tone": "sand",
+      "badgeTone": "sand"
+    },
+    {
+      "id": "hokkaido-snow",
+      "title": "北海道·雪",
+      "subtitle": "札幌 · 小樽 · 富良野",
+      "note": "5 个停留点",
+      "badge": "草稿",
+      "tone": "sky",
+      "badgeTone": "sand"
+    }
+  ]
+}

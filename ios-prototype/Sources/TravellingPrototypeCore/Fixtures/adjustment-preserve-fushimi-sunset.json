@@ -1,0 +1,24 @@
+{
+  "id": "preserve-fushimi-sunset",
+  "triggerContext": "清水寺 · 14:20 · 原计划 13:30 离开 · 已超 50 分钟",
+  "userReason": "多逛了约 1 小时，现在 14:20，还想去伏见稻荷追日落",
+  "removedStopIDs": ["ninenzaka"],
+  "removedStopNames": ["二年坂 · 三年坂"],
+  "compressedStopNames": ["京豆庵 汤豆腐"],
+  "keptStopNames": ["清水寺", "伏见稻荷大社"],
+  "acceptedRouteSummary": "删除二年坂午后闲逛，午餐压缩至 30 分钟，保留伏见稻荷 17:00 到达追日落。",
+  "preferenceSignals": [
+    "time_short_remove_lower_priority_wandering",
+    "compress_meal_to_preserve_sunset_anchor"
+  ],
+  "stopUpdates": {
+    "tofu-lunch": {
+      "duration": "30m",
+      "meta": "建议打包带走"
+    },
+    "fushimi-inari": {
+      "time": "17:00",
+      "meta": "能赶上日落"
+    }
+  }
+}

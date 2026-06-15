@@ -1,0 +1,40 @@
+{
+  "tripTitle": "关西の初夏",
+  "summaryTitle": "本次旅行已为你省下 ¥360",
+  "summarySubtitle": "2 项处于建议下单时段",
+  "items": [
+    {
+      "id": "flight-sha-kix",
+      "icon": "airplane",
+      "title": "上海 → 大阪",
+      "subtitle": "机票 · 6.24",
+      "price": "¥438",
+      "delta": "↓ ¥220",
+      "tag": "建议下单",
+      "tone": "sage",
+      "trend": [560, 540, 520, 505, 488, 470, 455, 440, 438]
+    },
+    {
+      "id": "hotel-mimaru-kyoto",
+      "icon": "bed.double",
+      "title": "MIMARU 京都",
+      "subtitle": "住宿 · 3 晚",
+      "price": "¥1,860",
+      "delta": "↑ ¥140",
+      "tag": "价格回升",
+      "tone": "terra",
+      "trend": [1600, 1650, 1700, 1720, 1780, 1800, 1860]
+    },
+    {
+      "id": "ticket-usj",
+      "icon": "mappin",
+      "title": "环球影城门票",
+      "subtitle": "门票 · 1 日券",
+      "price": "¥520",
+      "delta": "持平",
+      "tag": "已达目标价",
+      "tone": "sage",
+      "trend": [520, 518, 522, 520, 519, 520, 520]
+    }
+  ]
+}

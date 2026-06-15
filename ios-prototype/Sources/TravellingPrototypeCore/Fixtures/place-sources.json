@@ -1,0 +1,18 @@
+[
+  {
+    "stopID": "fushimi-tripnow",
+    "description": "朱红千本鸟居一路向山，越往上越安静；走到四ツ辻可俯瞰京都，体力允许再上奥社。",
+    "sources": [
+      {"id": "fushimi-official", "title": "伏见稻荷大社 · 参道地图", "source": "inari.jp", "snippet": "全程登顶约 2 小时，四ツ辻为折返点。", "tone": "sage"},
+      {"id": "fushimi-crowd", "title": "避开人潮：千本鸟居空镜时段", "source": "知乎 · 回答", "snippet": "清晨与日落后人最少，山腰段反而清净。", "tone": "terra"}
+    ]
+  },
+  {
+    "stopID": "kiyomizu-tripnow",
+    "description": "清晨开门即入，沿清水坂拾级而上，木造舞台凌空俯瞰京都市景，是东山最经典的开场。",
+    "sources": [
+      {"id": "kiyomizu-official", "title": "清水寺 · 官方参拜指南", "source": "kiyomizudera.or.jp", "snippet": "开放时间 6:00-18:00，夜间特别拜观期另计。", "tone": "sage"},
+      {"id": "kiyomizu-photo", "title": "京都摄影：清水舞台怎么拍", "source": "马蜂窝 · 攻略", "snippet": "子安塔方向回望舞台，晴天上午顺光最佳。", "tone": "terra"}
+    ]
+  }
+]

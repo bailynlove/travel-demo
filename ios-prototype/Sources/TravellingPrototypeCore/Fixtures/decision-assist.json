@@ -1,0 +1,32 @@
+{
+  "title": "决策助手",
+  "subtitle": "京都 · 第 3 天 14:20",
+  "modeLabel": "快速",
+  "questionTitle": "你的问题",
+  "question": "时间不太够，故宫和景山只能去一个，怎么选？",
+  "options": [
+    {
+      "id": "keep-kiyomizu",
+      "recommended": true,
+      "title": "方案 A · 保清水寺，舍景山",
+      "saving": "省 1.5h",
+      "points": [
+        {"id": "sunset", "systemImage": "checkmark", "text": "仍可赶上伏见稻荷日落", "isPositive": true},
+        {"id": "pace", "systemImage": "checkmark", "text": "步行更少，节奏轻松", "isPositive": true},
+        {"id": "missed-view", "systemImage": "xmark", "text": "本次错过景山夜景", "isPositive": false}
+      ]
+    },
+    {
+      "id": "keep-both",
+      "recommended": false,
+      "title": "方案 B · 两个都去",
+      "saving": "压缩午餐 30 分",
+      "points": [
+        {"id": "all-stops", "systemImage": "checkmark", "text": "景点全保留", "isPositive": true},
+        {"id": "risk-sunset", "systemImage": "xmark", "text": "伏见稻荷可能错过日落", "isPositive": false},
+        {"id": "tight-day", "systemImage": "xmark", "text": "全天偏赶", "isPositive": false}
+      ]
+    }
+  ],
+  "disclaimer": "建议仅供参考，由你做最终决定"
+}

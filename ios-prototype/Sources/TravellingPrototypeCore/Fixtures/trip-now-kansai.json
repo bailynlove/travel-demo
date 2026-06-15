@@ -1,0 +1,75 @@
+{
+  "title": "关西の初夏",
+  "subtitle": "大阪 · 京都 · 奈良",
+  "todayIndex": 2,
+  "albumThemeColorToken": "kansaiEarlySummerCover",
+  "days": [
+    {
+      "id": 0,
+      "city": "大阪",
+      "theme": "初到 · 道顿堀的夜",
+      "tone": "terra",
+      "stops": [
+        {"id": "airport-namba", "time": "14:30", "kind": "交通", "name": "关西机场 → 难波", "duration": "50m", "tone": "sky", "meta": "南海电铁 特急", "isWatched": false, "isVerified": false, "incomingLeg": null},
+        {"id": "namba-stay", "time": "16:00", "kind": "住宿", "name": "难波 · 町家民宿", "duration": "入住", "tone": "sand", "meta": "步行 3 分到地铁", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "电车", "distance": "38km", "duration": "50 分"}},
+        {"id": "dotonbori", "time": "18:30", "kind": "餐厅", "name": "道顿堀 · 章鱼烧巡礼", "duration": "2h", "tone": "terra", "meta": "评分 4.6 · 已验证", "isWatched": false, "isVerified": true, "incomingLeg": {"mode": "步行", "distance": "600m", "duration": "8 分"}}
+      ]
+    },
+    {
+      "id": 1,
+      "city": "大阪",
+      "theme": "环球的尖叫一日",
+      "tone": "sky",
+      "stops": [
+        {"id": "usj", "time": "09:00", "kind": "景点", "name": "日本环球影城", "duration": "全天", "tone": "sky", "meta": "建议买快速通行", "isWatched": true, "isVerified": false, "incomingLeg": null},
+        {"id": "sanrio-lunch", "time": "13:00", "kind": "餐厅", "name": "园区 · 三丽鸥午餐", "duration": "1h", "tone": "terra", "meta": "错峰就餐", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "园区内", "duration": "5 分"}},
+        {"id": "namba-return", "time": "20:00", "kind": "住宿", "name": "难波 · 町家民宿", "duration": "返回", "tone": "sand", "meta": "环球 → 难波 25 分", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "电车", "distance": "12km", "duration": "25 分"}}
+      ]
+    },
+    {
+      "id": 2,
+      "city": "京都",
+      "theme": "京都，慢走东山",
+      "tone": "terra",
+      "stops": [
+        {"id": "kiyomizu-tripnow", "time": "09:00", "kind": "景点", "name": "清水寺", "duration": "1.5h", "tone": "terra", "meta": "建议早到避人 · ¥40", "isWatched": true, "isVerified": false, "incomingLeg": null},
+        {"id": "ninenzaka-tripnow", "time": "11:00", "kind": "景点", "name": "二年坂 · 三年坂", "duration": "1h", "tone": "sand", "meta": "老街 · 摄影出片", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "800m", "duration": "12 分"}},
+        {"id": "tofu-tripnow", "time": "12:30", "kind": "餐厅", "name": "京豆庵 · 汤豆腐", "duration": "1h", "tone": "sage", "meta": "评分 4.6 · 已验证真实", "isWatched": false, "isVerified": true, "incomingLeg": {"mode": "步行", "distance": "300m", "duration": "5 分"}},
+        {"id": "fushimi-tripnow", "time": "15:00", "kind": "景点", "name": "伏见稻荷大社", "duration": "2h", "tone": "terra", "meta": "千本鸟居", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "电车", "distance": "6km", "duration": "18 分"}},
+        {"id": "gion-stay", "time": "18:00", "kind": "住宿", "name": "祇园 · 设计旅宿", "duration": "入住", "tone": "sand", "meta": "近八坂神社", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "电车", "distance": "5km", "duration": "15 分"}}
+      ]
+    },
+    {
+      "id": 3,
+      "city": "京都",
+      "theme": "岚山与竹林深处",
+      "tone": "sage",
+      "stops": [
+        {"id": "arashiyama-bamboo", "time": "08:30", "kind": "自然", "name": "岚山竹林小径", "duration": "1h", "tone": "sage", "meta": "趁早人少", "isWatched": false, "isVerified": false, "incomingLeg": null},
+        {"id": "tenryuji", "time": "10:00", "kind": "景点", "name": "天龙寺 · 曹源池庭园", "duration": "1h", "tone": "terra", "meta": "世界遗产", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "400m", "duration": "6 分"}},
+        {"id": "togetsukyo", "time": "12:00", "kind": "景点", "name": "渡月桥", "duration": "40m", "tone": "sky", "meta": "桂川风光", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "700m", "duration": "10 分"}}
+      ]
+    },
+    {
+      "id": 4,
+      "city": "奈良",
+      "theme": "与鹿同行的午后",
+      "tone": "terra",
+      "stops": [
+        {"id": "nara-park", "time": "10:00", "kind": "景点", "name": "奈良公园", "duration": "1.5h", "tone": "sage", "meta": "鹿仙贝 ¥200", "isWatched": false, "isVerified": false, "incomingLeg": null},
+        {"id": "todaiji", "time": "12:00", "kind": "景点", "name": "东大寺 · 大佛殿", "duration": "1h", "tone": "terra", "meta": "世界最大木造", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "900m", "duration": "13 分"}},
+        {"id": "kasuga", "time": "14:00", "kind": "自然", "name": "春日大社", "duration": "1h", "tone": "sage", "meta": "三千石灯笼", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "步行", "distance": "1.2km", "duration": "18 分"}}
+      ]
+    },
+    {
+      "id": 5,
+      "city": "奈良 → 返程",
+      "theme": "慢慢说再见",
+      "tone": "sand",
+      "stops": [
+        {"id": "naramachi", "time": "09:30", "kind": "餐厅", "name": "奈良町 · 早餐与手信", "duration": "1.5h", "tone": "terra", "meta": "柿叶寿司", "isWatched": false, "isVerified": false, "incomingLeg": null},
+        {"id": "kix-return", "time": "13:00", "kind": "交通", "name": "关西机场 · 返程", "duration": "值机", "tone": "sky", "meta": "HARUKA 特急", "isWatched": false, "isVerified": false, "incomingLeg": {"mode": "电车", "distance": "70km", "duration": "75 分"}}
+      ]
+    }
+  ]
+}

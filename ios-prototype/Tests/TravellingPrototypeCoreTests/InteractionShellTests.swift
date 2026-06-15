@@ -167,6 +167,31 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(presentation.expandedBackgroundOpacity, 1, accuracy: 0.001)
     }
 
+    func testConversationPageKeepsHeaderControlsBelowDynamicIslandWithTappableTargets() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertGreaterThanOrEqual(presentation.headerButtonHitSize, 44)
+        XCTAssertGreaterThanOrEqual(presentation.topChromePadding(safeAreaTop: 0), 67)
+        XCTAssertEqual(presentation.topChromePadding(safeAreaTop: 59), 71)
+        XCTAssertEqual(presentation.sessionSwitcherPresentation, .sidebar)
+        XCTAssertEqual(presentation.sessionSwitcherCoverage, .fullConversationPage)
+        XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 195)
+    }
+
+    func testConversationPageLetsKeyboardMoveTheComposerWhenPresented() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertEqual(presentation.rootKeyboardSafeAreaPolicy(isAssistantPresented: false), .ignoredByShell)
+        XCTAssertEqual(presentation.rootKeyboardSafeAreaPolicy(isAssistantPresented: true), .respectedByAssistant)
+    }
+
+    func testConversationPageDismissesKeyboardFromEmptySpaceWithoutStealingControls() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertEqual(presentation.keyboardDismissTargets, [.messageListBackground, .pageBackground])
+        XCTAssertFalse(presentation.dismissKeyboardBeforeRunningControlActions)
+    }
+
     func testTripNowOverflowMenuUsesGlassMenuWithShareAndAlbumActions() {
         XCTAssertEqual(TripNowOverflowMenu.presentation, .liquidGlass)
         XCTAssertEqual(TripNowOverflowMenu.buttonWidth, 34)
@@ -196,6 +221,22 @@ final class InteractionShellTests: XCTestCase {
 
         XCTAssertTrue(tripState.isTripAlbumPresented)
         XCTAssertNil(tripState.pendingOverlayDestination)
+    }
+
+    func testTripAlbumOpenedFromConversationReturnsToConversationOnClose() {
+        var state = InteractionShellState(activeView: .create)
+
+        state.openTripAlbumFromConversation()
+
+        XCTAssertTrue(state.isTripAlbumPresented)
+        XCTAssertFalse(state.isTripNowPresented)
+        XCTAssertEqual(state.tripAlbumPresentationLayer, .conversationTopOverlay)
+
+        let destination = state.closeTripAlbum()
+
+        XCTAssertEqual(destination, .conversation)
+        XCTAssertFalse(state.isTripAlbumPresented)
+        XCTAssertEqual(state.tripAlbumPresentationLayer, .primarySurface)
     }
 
     func testMeSidebarOpensFromAvatarOrEdgeDragAndClosesWithoutChangingView() {

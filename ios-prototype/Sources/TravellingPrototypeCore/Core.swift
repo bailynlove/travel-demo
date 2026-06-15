@@ -91,6 +91,16 @@ public enum OverlayFollowUpDestination: String, Codable, Equatable, Sendable {
     case tripAlbum
 }
 
+public enum TripAlbumReturnDestination: String, Codable, Equatable, Sendable {
+    case primarySurface
+    case conversation
+}
+
+public enum TripAlbumPresentationLayer: String, Codable, Equatable, Sendable {
+    case primarySurface
+    case conversationTopOverlay
+}
+
 public enum TripNowPresentationStyle: String, Codable, Equatable, Sendable {
     case inProgressBarExpansion
 }
@@ -157,6 +167,70 @@ public struct TripNowSurfacePresentation: Codable, Equatable, Sendable {
     )
 }
 
+public enum ConversationKeyboardSafeAreaPolicy: String, Codable, Equatable, Sendable {
+    case ignoredByShell
+    case respectedByAssistant
+}
+
+public enum ConversationKeyboardDismissTarget: String, Codable, Equatable, Sendable {
+    case messageListBackground
+    case pageBackground
+}
+
+public enum ConversationSessionSwitcherPresentation: String, Codable, Equatable, Sendable {
+    case sidebar
+}
+
+public enum ConversationSessionSwitcherCoverage: String, Codable, Equatable, Sendable {
+    case fullConversationPage
+}
+
+public struct ConversationPagePresentation: Codable, Equatable, Sendable {
+    public let headerButtonHitSize: Int
+    public let dynamicIslandContentClearance: Int
+    public let minimumDynamicIslandSafeAreaTopInset: Int
+    public let keyboardDismissTargets: [ConversationKeyboardDismissTarget]
+    public let dismissKeyboardBeforeRunningControlActions: Bool
+    public let sessionSwitcherPresentation: ConversationSessionSwitcherPresentation
+    public let sessionSwitcherCoverage: ConversationSessionSwitcherCoverage
+
+    public init(
+        headerButtonHitSize: Int,
+        dynamicIslandContentClearance: Int,
+        minimumDynamicIslandSafeAreaTopInset: Int,
+        keyboardDismissTargets: [ConversationKeyboardDismissTarget] = [.messageListBackground, .pageBackground],
+        dismissKeyboardBeforeRunningControlActions: Bool = false,
+        sessionSwitcherPresentation: ConversationSessionSwitcherPresentation = .sidebar,
+        sessionSwitcherCoverage: ConversationSessionSwitcherCoverage = .fullConversationPage
+    ) {
+        self.headerButtonHitSize = headerButtonHitSize
+        self.dynamicIslandContentClearance = dynamicIslandContentClearance
+        self.minimumDynamicIslandSafeAreaTopInset = minimumDynamicIslandSafeAreaTopInset
+        self.keyboardDismissTargets = keyboardDismissTargets
+        self.dismissKeyboardBeforeRunningControlActions = dismissKeyboardBeforeRunningControlActions
+        self.sessionSwitcherPresentation = sessionSwitcherPresentation
+        self.sessionSwitcherCoverage = sessionSwitcherCoverage
+    }
+
+    public func topChromePadding(safeAreaTop: Int) -> Int {
+        max(safeAreaTop, minimumDynamicIslandSafeAreaTopInset) + dynamicIslandContentClearance
+    }
+
+    public func rootKeyboardSafeAreaPolicy(isAssistantPresented: Bool) -> ConversationKeyboardSafeAreaPolicy {
+        isAssistantPresented ? .respectedByAssistant : .ignoredByShell
+    }
+
+    public func sessionSwitcherWidth(containerWidth: Int) -> Int {
+        max(180, containerWidth / 2)
+    }
+
+    public static let fullScreenAssistant = ConversationPagePresentation(
+        headerButtonHitSize: 44,
+        dynamicIslandContentClearance: 12,
+        minimumDynamicIslandSafeAreaTopInset: 59
+    )
+}
+
 public enum FloatingChromePresentation: String, Codable, Equatable, Sendable {
     case foregroundChromeVisible
     case tripNowTakesOver
@@ -199,6 +273,8 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var isTripAlbumPresented: Bool
     public var selectedPlaceStopID: String?
     public var pendingOverlayDestination: OverlayFollowUpDestination?
+    public var tripAlbumReturnDestination: TripAlbumReturnDestination
+    public var tripAlbumPresentationLayer: TripAlbumPresentationLayer
 
     public init(
         activeView: InteractionPrimaryView = .home,
@@ -208,7 +284,9 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isMeSidebarOpen: Bool = false,
         isTripAlbumPresented: Bool = false,
         selectedPlaceStopID: String? = nil,
-        pendingOverlayDestination: OverlayFollowUpDestination? = nil
+        pendingOverlayDestination: OverlayFollowUpDestination? = nil,
+        tripAlbumReturnDestination: TripAlbumReturnDestination = .primarySurface,
+        tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface
     ) {
         self.activeView = activeView
         self.inProgressIndex = inProgressIndex
@@ -218,6 +296,8 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.isTripAlbumPresented = isTripAlbumPresented
         self.selectedPlaceStopID = selectedPlaceStopID
         self.pendingOverlayDestination = pendingOverlayDestination
+        self.tripAlbumReturnDestination = tripAlbumReturnDestination
+        self.tripAlbumPresentationLayer = tripAlbumPresentationLayer
     }
 
     public var dockMode: InteractionDockMode {
@@ -322,6 +402,8 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
 
     public mutating func openTripAlbum() {
         isTripAlbumPresented = true
+        tripAlbumReturnDestination = .primarySurface
+        tripAlbumPresentationLayer = .primarySurface
     }
 
     public mutating func openTripAlbumFromHome() {
@@ -329,6 +411,17 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripAlbumPresented = true
         selectedPlaceStopID = nil
         pendingOverlayDestination = nil
+        tripAlbumReturnDestination = .primarySurface
+        tripAlbumPresentationLayer = .primarySurface
+    }
+
+    public mutating func openTripAlbumFromConversation() {
+        isTripNowPresented = false
+        isTripAlbumPresented = true
+        selectedPlaceStopID = nil
+        pendingOverlayDestination = nil
+        tripAlbumReturnDestination = .conversation
+        tripAlbumPresentationLayer = .conversationTopOverlay
     }
 
     public mutating func requestTripAlbumFromTripNow() {
@@ -336,6 +429,8 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripAlbumPresented = false
         selectedPlaceStopID = nil
         pendingOverlayDestination = .tripAlbum
+        tripAlbumReturnDestination = .primarySurface
+        tripAlbumPresentationLayer = .primarySurface
     }
 
     public mutating func completePendingOverlayTransition() {
@@ -347,10 +442,15 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.pendingOverlayDestination = nil
     }
 
-    public mutating func closeTripAlbum() {
+    @discardableResult
+    public mutating func closeTripAlbum() -> TripAlbumReturnDestination {
+        let destination = tripAlbumReturnDestination
         isTripAlbumPresented = false
         selectedPlaceStopID = nil
         pendingOverlayDestination = nil
+        tripAlbumReturnDestination = .primarySurface
+        tripAlbumPresentationLayer = .primarySurface
+        return destination
     }
 
     public mutating func openPlaceDetail(stopID: String) {
@@ -645,77 +745,19 @@ public struct TripPlaceSource: Codable, Equatable, Identifiable, Sendable {
 
 public enum TripPlaceSources {
     public static func description(for stopID: String, fallbackName: String) -> String {
-        switch stopID {
-        case "fushimi-tripnow":
-            "朱红千本鸟居一路向山，越往上越安静；走到四ツ辻可俯瞰京都，体力允许再上奥社。"
-        case "kiyomizu-tripnow":
-            "清晨开门即入，沿清水坂拾级而上，木造舞台凌空俯瞰京都市景，是东山最经典的开场。"
-        default:
-            "\(fallbackName) 是本日行程的一站。引用内容由 AI 汇总自公开来源，可能存在偏差，请以官方信息为准。"
-        }
+        ProductDataStore.bundled.placeContentByStopID[stopID]?.description
+            ?? "\(fallbackName) 是本日行程的一站。引用内容由 AI 汇总自公开来源，可能存在偏差，请以官方信息为准。"
     }
 
     public static func sources(for stopID: String) -> [TripPlaceSource] {
-        switch stopID {
-        case "fushimi-tripnow":
-            [
-                .init(id: "fushimi-official", title: "伏见稻荷大社 · 参道地图", source: "inari.jp", snippet: "全程登顶约 2 小时，四ツ辻为折返点。", tone: .sage),
-                .init(id: "fushimi-crowd", title: "避开人潮：千本鸟居空镜时段", source: "知乎 · 回答", snippet: "清晨与日落后人最少，山腰段反而清净。", tone: .terra)
-            ]
-        case "kiyomizu-tripnow":
-            [
-                .init(id: "kiyomizu-official", title: "清水寺 · 官方参拜指南", source: "kiyomizudera.or.jp", snippet: "开放时间 6:00-18:00，夜间特别拜观期另计。", tone: .sage),
-                .init(id: "kiyomizu-photo", title: "京都摄影：清水舞台怎么拍", source: "马蜂窝 · 攻略", snippet: "子安塔方向回望舞台，晴天上午顺光最佳。", tone: .terra)
-            ]
-        default:
-            [
-                .init(id: "\(stopID)-official", title: "官方参观指南", source: "official.jp", snippet: "开放时间、门票与季节活动的权威信息。", tone: .sage),
-                .init(id: "\(stopID)-local", title: "在地达人经验", source: "小红书 · 笔记", snippet: "动线、机位与避峰时段的真实经验分享。", tone: .terra)
-            ]
-        }
+        ProductDataStore.bundled.placeContentByStopID[stopID]?.sources ?? []
     }
 }
 
 public enum TripNowMock {
-    public static let kansai = TripNowTrip(
-        title: "关西の初夏",
-        subtitle: "大阪 · 京都 · 奈良",
-        todayIndex: 2,
-        albumThemeColorToken: .kansaiEarlySummerCover,
-        days: [
-            .init(id: 0, city: "大阪", theme: "初到 · 道顿堀的夜", tone: .terra, stops: [
-                .init(id: "airport-namba", time: "14:30", kind: .transportation, name: "关西机场 → 难波", duration: "50m", tone: .sky, meta: "南海电铁 特急"),
-                .init(id: "namba-stay", time: "16:00", kind: .lodging, name: "难波 · 町家民宿", duration: "入住", tone: .sand, meta: "步行 3 分到地铁", incomingLeg: .init(mode: "电车", distance: "38km", duration: "50 分")),
-                .init(id: "dotonbori", time: "18:30", kind: .restaurant, name: "道顿堀 · 章鱼烧巡礼", duration: "2h", tone: .terra, meta: "评分 4.6 · 已验证", isVerified: true, incomingLeg: .init(mode: "步行", distance: "600m", duration: "8 分"))
-            ]),
-            .init(id: 1, city: "大阪", theme: "环球的尖叫一日", tone: .sky, stops: [
-                .init(id: "usj", time: "09:00", kind: .attraction, name: "日本环球影城", duration: "全天", tone: .sky, meta: "建议买快速通行", isWatched: true),
-                .init(id: "sanrio-lunch", time: "13:00", kind: .restaurant, name: "园区 · 三丽鸥午餐", duration: "1h", tone: .terra, meta: "错峰就餐", incomingLeg: .init(mode: "步行", distance: "园区内", duration: "5 分")),
-                .init(id: "namba-return", time: "20:00", kind: .lodging, name: "难波 · 町家民宿", duration: "返回", tone: .sand, meta: "环球 → 难波 25 分", incomingLeg: .init(mode: "电车", distance: "12km", duration: "25 分"))
-            ]),
-            .init(id: 2, city: "京都", theme: "京都，慢走东山", tone: .terra, stops: [
-                .init(id: "kiyomizu-tripnow", time: "09:00", kind: .attraction, name: "清水寺", duration: "1.5h", tone: .terra, meta: "建议早到避人 · ¥40", isWatched: true),
-                .init(id: "ninenzaka-tripnow", time: "11:00", kind: .attraction, name: "二年坂 · 三年坂", duration: "1h", tone: .sand, meta: "老街 · 摄影出片", incomingLeg: .init(mode: "步行", distance: "800m", duration: "12 分")),
-                .init(id: "tofu-tripnow", time: "12:30", kind: .restaurant, name: "京豆庵 · 汤豆腐", duration: "1h", tone: .sage, meta: "评分 4.6 · 已验证真实", isVerified: true, incomingLeg: .init(mode: "步行", distance: "300m", duration: "5 分")),
-                .init(id: "fushimi-tripnow", time: "15:00", kind: .attraction, name: "伏见稻荷大社", duration: "2h", tone: .terra, meta: "千本鸟居", incomingLeg: .init(mode: "电车", distance: "6km", duration: "18 分")),
-                .init(id: "gion-stay", time: "18:00", kind: .lodging, name: "祇园 · 设计旅宿", duration: "入住", tone: .sand, meta: "近八坂神社", incomingLeg: .init(mode: "电车", distance: "5km", duration: "15 分"))
-            ]),
-            .init(id: 3, city: "京都", theme: "岚山与竹林深处", tone: .sage, stops: [
-                .init(id: "arashiyama-bamboo", time: "08:30", kind: .nature, name: "岚山竹林小径", duration: "1h", tone: .sage, meta: "趁早人少"),
-                .init(id: "tenryuji", time: "10:00", kind: .attraction, name: "天龙寺 · 曹源池庭园", duration: "1h", tone: .terra, meta: "世界遗产", incomingLeg: .init(mode: "步行", distance: "400m", duration: "6 分")),
-                .init(id: "togetsukyo", time: "12:00", kind: .attraction, name: "渡月桥", duration: "40m", tone: .sky, meta: "桂川风光", incomingLeg: .init(mode: "步行", distance: "700m", duration: "10 分"))
-            ]),
-            .init(id: 4, city: "奈良", theme: "与鹿同行的午后", tone: .terra, stops: [
-                .init(id: "nara-park", time: "10:00", kind: .attraction, name: "奈良公园", duration: "1.5h", tone: .sage, meta: "鹿仙贝 ¥200"),
-                .init(id: "todaiji", time: "12:00", kind: .attraction, name: "东大寺 · 大佛殿", duration: "1h", tone: .terra, meta: "世界最大木造", incomingLeg: .init(mode: "步行", distance: "900m", duration: "13 分")),
-                .init(id: "kasuga", time: "14:00", kind: .nature, name: "春日大社", duration: "1h", tone: .sage, meta: "三千石灯笼", incomingLeg: .init(mode: "步行", distance: "1.2km", duration: "18 分"))
-            ]),
-            .init(id: 5, city: "奈良 → 返程", theme: "慢慢说再见", tone: .sand, stops: [
-                .init(id: "naramachi", time: "09:30", kind: .restaurant, name: "奈良町 · 早餐与手信", duration: "1.5h", tone: .terra, meta: "柿叶寿司"),
-                .init(id: "kix-return", time: "13:00", kind: .transportation, name: "关西机场 · 返程", duration: "值机", tone: .sky, meta: "HARUKA 特急", incomingLeg: .init(mode: "电车", distance: "70km", duration: "75 分"))
-            ])
-        ]
-    )
+    public static var kansai: TripNowTrip {
+        ProductDataStore.bundled.currentTrip
+    }
 }
 
 public struct BottomNavigationPresentation: Equatable, Sendable {
@@ -796,6 +838,45 @@ public enum ItineraryRow: Codable, Equatable, Identifiable, Sendable {
     case stop(ItineraryStop)
     case transit(id: String, text: String)
 
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case stop
+        case id
+        case text
+    }
+
+    private enum RowType: String, Codable {
+        case stop
+        case transit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(RowType.self, forKey: .type)
+        switch type {
+        case .stop:
+            self = .stop(try container.decode(ItineraryStop.self, forKey: .stop))
+        case .transit:
+            self = .transit(
+                id: try container.decode(String.self, forKey: .id),
+                text: try container.decode(String.self, forKey: .text)
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .stop(let stop):
+            try container.encode(RowType.stop, forKey: .type)
+            try container.encode(stop, forKey: .stop)
+        case .transit(let id, let text):
+            try container.encode(RowType.transit, forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(text, forKey: .text)
+        }
+    }
+
     public var id: String {
         switch self {
         case .stop(let stop):
@@ -821,18 +902,9 @@ public struct ItineraryPlan: Codable, Equatable, Sendable {
         self.rows = rows
     }
 
-    public static let kansaiDay3 = ItineraryPlan(
-        tripTitle: "关西の初夏",
-        dayTitle: "第 3 天 · 京都东山",
-        rows: [
-            .stop(.init(id: "kiyomizu", time: "09:00", kind: .attraction, name: "清水寺", duration: "1.5h", tone: .terra, meta: "建议早到避人 · ¥40", isWatched: true)),
-            .transit(id: "walk-kiyomizu-ninenzaka", text: "步行 12 分 · 800m"),
-            .stop(.init(id: "ninenzaka", time: "11:00", kind: .attraction, name: "二年坂 · 三年坂", duration: "1h", tone: .sand, meta: "老街 · 摄影出片")),
-            .stop(.init(id: "tofu-lunch", time: "12:30", kind: .restaurant, name: "京豆庵 汤豆腐", duration: "1h", tone: .sage, meta: "评分 4.6 · 已验证真实", isVerified: true)),
-            .transit(id: "bus-lunch-fushimi", text: "公交 18 分"),
-            .stop(.init(id: "fushimi-inari", time: "15:00", kind: .attraction, name: "伏见稻荷大社", duration: "2h", tone: .terra, meta: "千本鸟居"))
-        ]
-    )
+    public static var kansaiDay3: ItineraryPlan {
+        ProductDataStore.bundled.itineraryPlan
+    }
 
     public var stopNames: [String] {
         rows.compactMap { row in
@@ -934,24 +1006,9 @@ public struct TripAdjustment: Codable, Equatable, Sendable {
     public let preferenceSignals: [String]
     public let stopUpdates: [String: StopUpdate]
 
-    public static let preserveFushimiInariSunset = TripAdjustment(
-        id: "preserve-fushimi-sunset",
-        triggerContext: "清水寺 · 14:20 · 原计划 13:30 离开 · 已超 50 分钟",
-        userReason: "多逛了约 1 小时，现在 14:20，还想去伏见稻荷追日落",
-        removedStopIDs: ["ninenzaka"],
-        removedStopNames: ["二年坂 · 三年坂"],
-        compressedStopNames: ["京豆庵 汤豆腐"],
-        keptStopNames: ["清水寺", "伏见稻荷大社"],
-        acceptedRouteSummary: "删除二年坂午后闲逛，午餐压缩至 30 分钟，保留伏见稻荷 17:00 到达追日落。",
-        preferenceSignals: [
-            "time_short_remove_lower_priority_wandering",
-            "compress_meal_to_preserve_sunset_anchor"
-        ],
-        stopUpdates: [
-            "tofu-lunch": .init(duration: "30m", meta: "建议打包带走"),
-            "fushimi-inari": .init(time: "17:00", meta: "能赶上日落")
-        ]
-    )
+    public static var preserveFushimiInariSunset: TripAdjustment {
+        ProductDataStore.bundled.adjustment
+    }
 
     public func memoryEvent(tripTitle: String, dayTitle: String) -> AdjustmentMemoryEvent {
         AdjustmentMemoryEvent(

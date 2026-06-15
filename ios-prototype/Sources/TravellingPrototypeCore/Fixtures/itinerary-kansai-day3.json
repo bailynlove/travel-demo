@@ -1,0 +1,64 @@
+{
+  "tripTitle": "关西の初夏",
+  "dayTitle": "第 3 天 · 京都东山",
+  "rows": [
+    {
+      "type": "stop",
+      "stop": {
+        "id": "kiyomizu",
+        "time": "09:00",
+        "kind": "景点",
+        "name": "清水寺",
+        "duration": "1.5h",
+        "tone": "terra",
+        "meta": "建议早到避人 · ¥40",
+        "isWatched": true,
+        "isVerified": false
+      }
+    },
+    {"type": "transit", "id": "walk-kiyomizu-ninenzaka", "text": "步行 12 分 · 800m"},
+    {
+      "type": "stop",
+      "stop": {
+        "id": "ninenzaka",
+        "time": "11:00",
+        "kind": "景点",
+        "name": "二年坂 · 三年坂",
+        "duration": "1h",
+        "tone": "sand",
+        "meta": "老街 · 摄影出片",
+        "isWatched": false,
+        "isVerified": false
+      }
+    },
+    {
+      "type": "stop",
+      "stop": {
+        "id": "tofu-lunch",
+        "time": "12:30",
+        "kind": "餐厅",
+        "name": "京豆庵 汤豆腐",
+        "duration": "1h",
+        "tone": "sage",
+        "meta": "评分 4.6 · 已验证真实",
+        "isWatched": false,
+        "isVerified": true
+      }
+    },
+    {"type": "transit", "id": "bus-lunch-fushimi", "text": "公交 18 分"},
+    {
+      "type": "stop",
+      "stop": {
+        "id": "fushimi-inari",
+        "time": "15:00",
+        "kind": "景点",
+        "name": "伏见稻荷大社",
+        "duration": "2h",
+        "tone": "terra",
+        "meta": "千本鸟居",
+        "isWatched": false,
+        "isVerified": false
+      }
+    }
+  ]
+}
