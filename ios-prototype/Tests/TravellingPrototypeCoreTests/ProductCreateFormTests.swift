@@ -65,4 +65,141 @@ final class ProductCreateFormTests: XCTestCase {
         XCTAssertEqual(request.styleTags.pacePercent, 73)
         XCTAssertEqual(request.styleTags.pace, "特种兵")
     }
+
+    func testLocationPickerShellUpdatesRouteFieldsAndPlanningRequest() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        let originPicker = form.locationPickerPresentation(for: .origin)
+        XCTAssertEqual(originPicker.title, "选择出发地")
+        XCTAssertEqual(originPicker.sheetHeightFraction, 0.85, accuracy: 0.001)
+
+        form.selectLocation("杭州", for: .origin)
+        XCTAssertEqual(form.originRouteText, "杭州")
+        XCTAssertEqual(form.planningRequest().origin, "杭州")
+
+        let destinationPicker = form.locationPickerPresentation(for: .destination)
+        XCTAssertEqual(destinationPicker.title, "选择目的地")
+        XCTAssertEqual(destinationPicker.sheetHeightFraction, 0.85, accuracy: 0.001)
+
+        form.selectLocation("奈良", for: .destination)
+        XCTAssertEqual(form.destinationRouteText, "奈良")
+        XCTAssertEqual(form.planningRequest().destinations, ["奈良"])
+    }
+
+    func testOriginPickerSupportsCurrentLocationAndHotLocationsByScope() {
+        var form = CreatePlanningForm(catalog: catalog)
+        let picker = form.locationPickerPresentation(for: .origin)
+
+        XCTAssertTrue(picker.showsCurrentLocation)
+        XCTAssertEqual(form.currentLocationCandidate(for: .origin), "上海")
+
+        form.selectCurrentLocation(for: .origin)
+        XCTAssertEqual(form.originRouteText, "上海（当前定位）")
+        XCTAssertEqual(form.planningRequest().origin, "上海")
+
+        let domesticHot = form.hotLocationCandidates(for: .origin, scope: .domestic)
+        XCTAssertEqual(domesticHot.count, 10)
+        XCTAssertTrue(domesticHot.contains("杭州"))
+
+        let internationalHot = form.hotLocationCandidates(for: .origin, scope: .international)
+        XCTAssertEqual(internationalHot.count, 10)
+        XCTAssertTrue(internationalHot.contains("东京"))
+
+        form.selectLocation("杭州", for: .origin)
+        XCTAssertEqual(form.originRouteText, "杭州")
+        XCTAssertEqual(form.planningRequest().origin, "杭州")
+    }
+
+    func testDestinationPickerSupportsHotLocationsWithoutCurrentLocation() {
+        var form = CreatePlanningForm(catalog: catalog)
+        let picker = form.locationPickerPresentation(for: .destination)
+
+        XCTAssertFalse(picker.showsCurrentLocation)
+        XCTAssertNil(form.currentLocationCandidate(for: .destination))
+
+        let domesticHot = form.hotLocationCandidates(for: .destination, scope: .domestic)
+        XCTAssertEqual(domesticHot.count, 10)
+        XCTAssertTrue(domesticHot.contains("三亚"))
+
+        let internationalHot = form.hotLocationCandidates(for: .destination, scope: .international)
+        XCTAssertEqual(internationalHot.count, 10)
+        XCTAssertTrue(internationalHot.contains("伦敦"))
+
+        form.selectLocation("三亚", for: .destination)
+        XCTAssertEqual(form.destinationRouteText, "三亚")
+        XCTAssertEqual(form.planningRequest().destinations, ["三亚"])
+    }
+
+    func testPinyinLocationGroupsSelectOriginAndDestinationByScope() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        let domesticGroups = form.pinyinLocationGroups(for: .origin, scope: .domestic)
+        XCTAssertTrue(domesticGroups.contains { $0.letter == "H" && $0.cities.contains("杭州") })
+
+        form.selectLocation("苏州", for: .origin)
+        XCTAssertEqual(form.originRouteText, "苏州")
+        XCTAssertEqual(form.planningRequest().origin, "苏州")
+
+        let internationalGroups = form.pinyinLocationGroups(for: .destination, scope: .international)
+        XCTAssertTrue(internationalGroups.contains { $0.letter == "L" && $0.cities.contains("伦敦") })
+
+        form.selectLocation("伦敦", for: .destination)
+        XCTAssertEqual(form.destinationRouteText, "伦敦")
+        XCTAssertEqual(form.planningRequest().destinations, ["伦敦"])
+    }
+
+    func testLocationPickerContentUsesOneScopeForHotAndPinyinSections() {
+        let form = CreatePlanningForm(catalog: catalog)
+
+        let domesticContent = form.locationPickerContent(for: .destination, scope: .domestic)
+        XCTAssertEqual(domesticContent.scope, .domestic)
+        XCTAssertTrue(domesticContent.hotLocations.contains("杭州"))
+        XCTAssertTrue(domesticContent.pinyinGroups.flatMap(\.cities).contains("杭州"))
+        XCTAssertFalse(domesticContent.hotLocations.contains("东京"))
+
+        let internationalContent = form.locationPickerContent(for: .destination, scope: .international)
+        XCTAssertEqual(internationalContent.scope, .international)
+        XCTAssertTrue(internationalContent.hotLocations.contains("东京"))
+        XCTAssertTrue(internationalContent.pinyinGroups.flatMap(\.cities).contains("东京"))
+        XCTAssertFalse(internationalContent.hotLocations.contains("杭州"))
+    }
+
+    func testPinyinCityCatalogExpandsBeyondHotLocationsAndLimitsInternationalCoverage() {
+        let form = CreatePlanningForm(catalog: catalog)
+
+        let domesticCities = form.allLocationNames(scope: .domestic)
+        XCTAssertGreaterThan(domesticCities.count, form.hotLocationCandidates(for: .origin, scope: .domestic).count)
+        for city in ["哈尔滨", "乌鲁木齐", "桂林", "昆明"] {
+            XCTAssertTrue(domesticCities.contains(city), "Missing domestic city: \(city)")
+        }
+
+        let internationalCities = form.allLocationNames(scope: .international)
+        XCTAssertGreaterThan(internationalCities.count, form.hotLocationCandidates(for: .origin, scope: .international).count)
+        for city in ["东京", "首尔", "曼谷", "新加坡", "吉隆坡", "纽约", "伦敦"] {
+            XCTAssertTrue(internationalCities.contains(city), "Missing international city: \(city)")
+        }
+        XCTAssertFalse(internationalCities.contains("巴黎"))
+        XCTAssertFalse(internationalCities.contains("悉尼"))
+    }
+
+    func testLocationSearchUsesCurrentScopeAndSelectionRules() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        let domesticResults = form.searchLocationNames("州", scope: .domestic)
+        XCTAssertTrue(domesticResults.contains("杭州"))
+        XCTAssertTrue(domesticResults.contains("苏州"))
+        XCTAssertFalse(domesticResults.contains("伦敦"))
+
+        form.selectLocation(domesticResults.first { $0 == "苏州" }!, for: .origin)
+        XCTAssertEqual(form.originRouteText, "苏州")
+
+        let internationalResults = form.searchLocationNames("伦", scope: .international)
+        XCTAssertEqual(internationalResults, ["伦敦"])
+
+        form.selectLocation(internationalResults[0], for: .destination)
+        XCTAssertEqual(form.destinationRouteText, "伦敦")
+        XCTAssertEqual(form.planningRequest().destinations, ["伦敦"])
+
+        XCTAssertTrue(form.searchLocationNames("   ", scope: .domestic).isEmpty)
+    }
 }

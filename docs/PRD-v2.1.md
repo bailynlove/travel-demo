@@ -57,6 +57,12 @@
 
 **「降低风险的爬取」边界**（万不得已的最低限度）：仅爬取公开、不破解技术防护、不显著增加对方服务器负担、且**跳转回原平台**（不在自身平台聚合替代）的数据，风险相对较低；但仍非零风险，且与「App 内一站式比价」的产品愿景冲突。
 
+平台	链接	备注
+去哪儿	http://open.qunar.com/developer/auth/material/add	
+飞猪	https://open.alitrip.com/doc2/apiList.htm?spm=a219a.7839582.0.0.606354cbf6Y7g8	
+美团	https://developer.meituan.com/platform/locallife#/docscenter/300/0	
+携程	-	"2025年11月起不对外开放https://u.ctrip.com/alliance/#/operationmanual/allianceadvertisedetail?announcementId=456
+原教程：https://juejin.cn/post/7617459773345562660"
 ### 2.4 价格预测的 AI 风险提示 ✅（原 v1 TODO）
 
 预测功能必须内置以下产品化与合规要求：

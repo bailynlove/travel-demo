@@ -426,9 +426,117 @@ public struct DeepResearchPlanner: Sendable {
 /// 新建行程 form state (#27). 推荐 is pinned first in each group and is the
 /// default selection; selections build the PlanningRequest. Deep, testable module
 /// the SwiftUI screen binds to.
+public enum CreateLocationPickerMode: String, Codable, Equatable, Identifiable, Sendable {
+    case origin
+    case destination
+
+    public var id: String { rawValue }
+}
+
+public enum CreateLocationScope: String, Codable, CaseIterable, Equatable, Identifiable, Sendable {
+    case domestic
+    case international
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .domestic:
+            return "国内"
+        case .international:
+            return "国外"
+        }
+    }
+}
+
+public struct CreateLocationPickerPresentation: Equatable, Sendable {
+    public let mode: CreateLocationPickerMode
+    public let title: String
+    public let sheetHeightFraction: Double
+    public let showsCurrentLocation: Bool
+
+    public init(mode: CreateLocationPickerMode, title: String, sheetHeightFraction: Double, showsCurrentLocation: Bool) {
+        self.mode = mode
+        self.title = title
+        self.sheetHeightFraction = sheetHeightFraction
+        self.showsCurrentLocation = showsCurrentLocation
+    }
+}
+
+public struct CreatePinyinLocationGroup: Equatable, Identifiable, Sendable {
+    public let letter: String
+    public let cities: [String]
+
+    public var id: String { letter }
+
+    public init(letter: String, cities: [String]) {
+        self.letter = letter
+        self.cities = cities
+    }
+}
+
+public struct CreateLocationPickerContent: Equatable, Sendable {
+    public let mode: CreateLocationPickerMode
+    public let scope: CreateLocationScope
+    public let hotLocations: [String]
+    public let pinyinGroups: [CreatePinyinLocationGroup]
+
+    public init(
+        mode: CreateLocationPickerMode,
+        scope: CreateLocationScope,
+        hotLocations: [String],
+        pinyinGroups: [CreatePinyinLocationGroup]
+    ) {
+        self.mode = mode
+        self.scope = scope
+        self.hotLocations = hotLocations
+        self.pinyinGroups = pinyinGroups
+    }
+}
+
 public struct CreatePlanningForm: Equatable, Sendable {
     public static let recommended = "推荐"
     public static let paceOptions = ["休闲", "适中", "特种兵"]
+    public static let currentLocationName = "上海"
+    private static let domesticHotLocations = ["北京", "上海", "杭州", "广州", "深圳", "成都", "重庆", "西安", "厦门", "三亚"]
+    private static let internationalHotLocations = ["东京", "大阪", "京都", "首尔", "釜山", "曼谷", "清迈", "新加坡", "吉隆坡", "伦敦"]
+    private static let domesticPinyinGroups: [CreatePinyinLocationGroup] = [
+        .init(letter: "B", cities: ["北京"]),
+        .init(letter: "C", cities: ["成都", "重庆", "长沙", "长春", "常州"]),
+        .init(letter: "D", cities: ["大连", "东莞"]),
+        .init(letter: "F", cities: ["福州", "佛山"]),
+        .init(letter: "G", cities: ["广州", "桂林", "贵阳"]),
+        .init(letter: "H", cities: ["杭州", "哈尔滨", "合肥", "海口", "呼和浩特", "黄山"]),
+        .init(letter: "J", cities: ["济南", "嘉兴", "金华"]),
+        .init(letter: "K", cities: ["昆明"]),
+        .init(letter: "L", cities: ["兰州", "拉萨", "丽江"]),
+        .init(letter: "N", cities: ["南京", "宁波", "南昌", "南宁"]),
+        .init(letter: "Q", cities: ["青岛", "泉州"]),
+        .init(letter: "S", cities: ["上海", "深圳", "三亚", "苏州", "沈阳", "石家庄"]),
+        .init(letter: "T", cities: ["天津", "太原", "台州"]),
+        .init(letter: "W", cities: ["武汉", "无锡", "乌鲁木齐", "温州"]),
+        .init(letter: "X", cities: ["西安", "厦门", "西宁"]),
+        .init(letter: "Y", cities: ["烟台", "扬州", "银川"]),
+        .init(letter: "Z", cities: ["郑州", "珠海"])
+    ]
+    private static let internationalPinyinGroups: [CreatePinyinLocationGroup] = [
+        .init(letter: "A", cities: ["爱丁堡"]),
+        .init(letter: "B", cities: ["波士顿", "芭提雅"]),
+        .init(letter: "C", cities: ["冲绳", "芝加哥"]),
+        .init(letter: "D", cities: ["东京", "大阪"]),
+        .init(letter: "F", cities: ["福冈", "釜山"]),
+        .init(letter: "H", cities: ["华盛顿", "横滨"]),
+        .init(letter: "J", cities: ["京都", "济州", "吉隆坡", "剑桥", "旧金山"]),
+        .init(letter: "L", cities: ["伦敦", "洛杉矶", "拉斯维加斯", "兰卡威", "利物浦"]),
+        .init(letter: "M", cities: ["曼谷", "名古屋", "曼彻斯特", "马六甲"]),
+        .init(letter: "N", cities: ["纽约", "奈良", "牛津"]),
+        .init(letter: "P", cities: ["普吉", "槟城"]),
+        .init(letter: "Q", cities: ["清迈"]),
+        .init(letter: "R", cities: ["仁川"]),
+        .init(letter: "S", cities: ["首尔", "神户", "札幌", "苏梅岛", "西雅图"]),
+        .init(letter: "X", cities: ["新加坡", "夏威夷"]),
+        .init(letter: "Y", cities: ["亚庇"])
+    ]
 
     public var origin: String
     public var destinations: [String]
@@ -523,6 +631,80 @@ public struct CreatePlanningForm: Equatable, Sendable {
         pacePercent = Int((clamped * 100).rounded())
     }
 
+    public var originRouteText: String {
+        origin == Self.currentLocationName ? "\(origin)（当前定位）" : origin
+    }
+
+    public var destinationRouteText: String {
+        destinations.joined(separator: " · ")
+    }
+
+    public func locationPickerPresentation(for mode: CreateLocationPickerMode) -> CreateLocationPickerPresentation {
+        CreateLocationPickerPresentation(
+            mode: mode,
+            title: mode == .origin ? "选择出发地" : "选择目的地",
+            sheetHeightFraction: 0.85,
+            showsCurrentLocation: mode == .origin
+        )
+    }
+
+    public func currentLocationCandidate(for mode: CreateLocationPickerMode) -> String? {
+        mode == .origin ? Self.currentLocationName : nil
+    }
+
+    public mutating func selectCurrentLocation(for mode: CreateLocationPickerMode) {
+        guard let city = currentLocationCandidate(for: mode) else { return }
+        selectLocation(city, for: mode)
+    }
+
+    public func hotLocationCandidates(for mode: CreateLocationPickerMode, scope: CreateLocationScope) -> [String] {
+        switch scope {
+        case .domestic:
+            return Self.domesticHotLocations
+        case .international:
+            return Self.internationalHotLocations
+        }
+    }
+
+    public func pinyinLocationGroups(for mode: CreateLocationPickerMode, scope: CreateLocationScope) -> [CreatePinyinLocationGroup] {
+        switch scope {
+        case .domestic:
+            return Self.domesticPinyinGroups
+        case .international:
+            return Self.internationalPinyinGroups
+        }
+    }
+
+    public func allLocationNames(scope: CreateLocationScope) -> [String] {
+        pinyinLocationGroups(for: .destination, scope: scope).flatMap(\.cities)
+    }
+
+    public func searchLocationNames(_ query: String, scope: CreateLocationScope) -> [String] {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else { return [] }
+        return allLocationNames(scope: scope).filter { city in
+            city.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    public func locationPickerContent(for mode: CreateLocationPickerMode, scope: CreateLocationScope) -> CreateLocationPickerContent {
+        CreateLocationPickerContent(
+            mode: mode,
+            scope: scope,
+            hotLocations: hotLocationCandidates(for: mode, scope: scope),
+            pinyinGroups: pinyinLocationGroups(for: mode, scope: scope)
+        )
+    }
+
+    public mutating func selectLocation(_ city: String, for mode: CreateLocationPickerMode) {
+        switch mode {
+        case .origin:
+            origin = city
+        case .destination:
+            destinations = [city]
+        }
+    }
+
     /// The PlanningRequest reflecting the current live selections.
     public func planningRequest() -> PlanningRequest {
         let themes = themeOptions.filter { selectedThemes.contains($0) }
@@ -582,7 +764,7 @@ public struct ThemeOptionGenerator: Sendable {
         count: Int = 7
     ) async -> [String] {
         let destination = request.destinations.joined(separator: "、")
-        let prompt = Prompt(
+        let prompt = Prompt(  /// todo: polish the prompt
             system: """
             你是旅行产品里的主题标签生成器。请基于以下上下文，为用户生成 \(count) 个可直接多选的中文旅行主题标签。
             目的地「\(destination)」
@@ -599,6 +781,7 @@ public struct ThemeOptionGenerator: Sendable {
             - 避免“推荐”“适合旅行”“热门”这类空泛标签
             - 不要重复
             - 只输出标签本身，用逗号分隔
+            - 每个主题不超过6个字
             """,
             estimatedTokens: 64
         )

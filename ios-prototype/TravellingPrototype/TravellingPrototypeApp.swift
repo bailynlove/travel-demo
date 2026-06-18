@@ -179,6 +179,7 @@ struct PrototypeRoot: View {
             FloatingGlassLayer(shellState: $shellState, tripNowExpansionNamespace: tripNowExpansionNamespace, engine: engine, onGenerate: { generateTripViaChat() })
                 .padding(.horizontal, 16)
                 .padding(.bottom, CGFloat(shellState.floatingDockPresentation.bottomInset))
+                .allowsHitTesting(!isConversationPresented && shellState.floatingChromePresentation == .foregroundChromeVisible)
                 .zIndex(shellState.floatingChromePresentation == .foregroundChromeVisible ? 30 : 1)
 
             if isConversationPresented, let conversation = conversationStore.currentSession {
@@ -1876,6 +1877,7 @@ struct CreateScreen: View {
 
     @State private var loadingThemes = false
     @State private var themesLoaded = false
+    @State private var activeLocationPicker: CreateLocationPickerMode?
 
     private static let transportIcons = ["飞机": "airplane", "轨道": "tram", "水路": "sailboat", "公路": "car", "推荐": "sparkles"]
     private static let stayIcons = ["酒店": "bed.double", "民宿": "house", "推荐": "sparkles"]
@@ -1897,7 +1899,9 @@ struct CreateScreen: View {
                         .accessibilityLabel("打开对话")
                     }
                     .padding(.top, 4)
-                    RouteCard()
+                    RouteCard(form: form) { mode in
+                        activeLocationPicker = mode
+                    }
                     modeToggle
                     VStack(alignment: .leading, spacing: 14) {
                         sectionHeader("节奏", "\(form.pacePercent)%")
@@ -1956,6 +1960,13 @@ struct CreateScreen: View {
             .background(DS.paper2)
         }
         .task { await loadThemes() }
+        .sheet(item: $activeLocationPicker) { mode in
+            LocationPickerSheet(form: $form, mode: mode) {
+                activeLocationPicker = nil
+            }
+            .presentationDetents([.fraction(CGFloat(form.locationPickerPresentation(for: mode).sheetHeightFraction))])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private func sectionHeader(_ title: String, _ trailing: String) -> some View {
@@ -2039,17 +2050,214 @@ struct CreateScreen: View {
 }
 
 struct RouteCard: View {
+    let form: CreatePlanningForm
+    let onSelect: (CreateLocationPickerMode) -> Void
+
     var body: some View {
         VStack(spacing: 0) {
-            RouteLine(icon: "location.north", color: DS.brand, label: "出发地", value: "上海（当前定位）", trailing: "target")
+            Button {
+                onSelect(.origin)
+            } label: {
+                RouteLine(icon: "location.north", color: DS.brand, label: "出发地", value: form.originRouteText, trailing: "target")
+            }
+            .buttonStyle(.plain)
             Divider().background(DS.hairline).padding(.leading, 36)
-            RouteLine(icon: "mappin", color: DS.terra, label: "目的地", value: "大阪 · 京都 · 奈良", trailing: "plus")
+            Button {
+                onSelect(.destination)
+            } label: {
+                RouteLine(icon: "mappin", color: DS.terra, label: "目的地", value: form.destinationRouteText, trailing: "plus")
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(DS.card)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.hairline))
+    }
+}
+
+struct LocationPickerSheet: View {
+    @Binding var form: CreatePlanningForm
+    let mode: CreateLocationPickerMode
+    let onClose: () -> Void
+    @State private var scope: CreateLocationScope = .domestic
+    @State private var searchText = ""
+
+    private var presentation: CreateLocationPickerPresentation {
+        form.locationPickerPresentation(for: mode)
+    }
+
+    private var content: CreateLocationPickerContent {
+        form.locationPickerContent(for: mode, scope: scope)
+    }
+
+    private var searchResults: [String] {
+        form.searchLocationNames(searchText, scope: scope)
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private let cityGrid = [GridItem(.flexible()), GridItem(.flexible())]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(DS.ink3)
+                        TextField("搜索城市", text: $searchText)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(DS.ink)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(DS.card)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+
+                    LocationScopeToggle(selection: $scope)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    if isSearching {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("搜索结果")
+                            if searchResults.isEmpty {
+                                Text("没有找到匹配城市")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(DS.ink3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 8)
+                            } else {
+                                LazyVGrid(columns: cityGrid, spacing: 10) {
+                                    ForEach(searchResults, id: \.self) { city in
+                                        LocationCityButton(title: city) {
+                                            form.selectLocation(city, for: mode)
+                                            onClose()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if presentation.showsCurrentLocation, let current = form.currentLocationCandidate(for: mode) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionLabel("当前位置")
+                                LocationCityButton(title: current, subtitle: "使用当前定位") {
+                                    form.selectCurrentLocation(for: mode)
+                                    onClose()
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("热门位置")
+                            LazyVGrid(columns: cityGrid, spacing: 10) {
+                                ForEach(content.hotLocations, id: \.self) { city in
+                                    LocationCityButton(title: city) {
+                                        form.selectLocation(city, for: mode)
+                                        onClose()
+                                    }
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("按拼音选择")
+                            VStack(spacing: 12) {
+                                ForEach(content.pinyinGroups) { group in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(group.letter)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(DS.brandDeep)
+                                        LazyVGrid(columns: cityGrid, spacing: 10) {
+                                            ForEach(group.cities, id: \.self) { city in
+                                                LocationCityButton(title: city) {
+                                                    form.selectLocation(city, for: mode)
+                                                    onClose()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(22)
+            }
+            .background(DS.paper2)
+            .navigationTitle(presentation.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", action: onClose)
+                }
+            }
+        }
+    }
+}
+
+struct LocationScopeToggle: View {
+    @Binding var selection: CreateLocationScope
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(CreateLocationScope.allCases) { scope in
+                Button {
+                    selection = scope
+                } label: {
+                    Text(scope.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selection == scope ? .white : DS.ink2)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(selection == scope ? DS.brand : Color.clear)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(DS.card)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(DS.hairline))
+    }
+}
+
+struct LocationCityButton: View {
+    let title: String
+    var subtitle: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(DS.ink3)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, subtitle == nil ? 13 : 11)
+            .background(DS.card)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -3227,7 +3435,6 @@ struct ConversationPage: View {
                         .submitLabel(.send)
                         .onSubmit(send)
                         .focused($isComposerFocused)
-                        .disabled(session.isBusy)
                     Button(action: send) {
                         Image(systemName: session.isBusy ? "ellipsis" : "arrow.up")
                             .font(.system(size: 18, weight: .bold))

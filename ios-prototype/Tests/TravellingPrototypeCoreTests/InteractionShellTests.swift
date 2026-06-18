@@ -175,7 +175,7 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(presentation.topChromePadding(safeAreaTop: 59), 71)
         XCTAssertEqual(presentation.sessionSwitcherPresentation, .sidebar)
         XCTAssertEqual(presentation.sessionSwitcherCoverage, .fullConversationPage)
-        XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 195)
+        XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 234)
     }
 
     func testConversationPageLetsKeyboardMoveTheComposerWhenPresented() {
@@ -190,6 +190,15 @@ final class InteractionShellTests: XCTestCase {
 
         XCTAssertEqual(presentation.keyboardDismissTargets, [.messageListBackground, .pageBackground])
         XCTAssertFalse(presentation.dismissKeyboardBeforeRunningControlActions)
+        XCTAssertEqual(presentation.emptySpaceTapPolicy, .dismissKeyboardAndConsume)
+    }
+
+    func testConversationComposerRemainsFocusableWhileAssistantGenerates() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertEqual(presentation.composerBusyFocusPolicy, .focusableWhileGenerating)
+        XCTAssertTrue(presentation.composerAllowsFocus(isBusy: true))
+        XCTAssertTrue(presentation.composerAllowsFocus(isBusy: false))
     }
 
     func testTripNowOverflowMenuUsesGlassMenuWithShareAndAlbumActions() {

@@ -177,6 +177,14 @@ public enum ConversationKeyboardDismissTarget: String, Codable, Equatable, Senda
     case pageBackground
 }
 
+public enum ConversationEmptySpaceTapPolicy: String, Codable, Equatable, Sendable {
+    case dismissKeyboardAndConsume
+}
+
+public enum ConversationComposerBusyFocusPolicy: String, Codable, Equatable, Sendable {
+    case focusableWhileGenerating
+}
+
 public enum ConversationSessionSwitcherPresentation: String, Codable, Equatable, Sendable {
     case sidebar
 }
@@ -191,6 +199,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
     public let minimumDynamicIslandSafeAreaTopInset: Int
     public let keyboardDismissTargets: [ConversationKeyboardDismissTarget]
     public let dismissKeyboardBeforeRunningControlActions: Bool
+    public let emptySpaceTapPolicy: ConversationEmptySpaceTapPolicy
+    public let composerBusyFocusPolicy: ConversationComposerBusyFocusPolicy
     public let sessionSwitcherPresentation: ConversationSessionSwitcherPresentation
     public let sessionSwitcherCoverage: ConversationSessionSwitcherCoverage
 
@@ -200,6 +210,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         minimumDynamicIslandSafeAreaTopInset: Int,
         keyboardDismissTargets: [ConversationKeyboardDismissTarget] = [.messageListBackground, .pageBackground],
         dismissKeyboardBeforeRunningControlActions: Bool = false,
+        emptySpaceTapPolicy: ConversationEmptySpaceTapPolicy = .dismissKeyboardAndConsume,
+        composerBusyFocusPolicy: ConversationComposerBusyFocusPolicy = .focusableWhileGenerating,
         sessionSwitcherPresentation: ConversationSessionSwitcherPresentation = .sidebar,
         sessionSwitcherCoverage: ConversationSessionSwitcherCoverage = .fullConversationPage
     ) {
@@ -208,6 +220,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         self.minimumDynamicIslandSafeAreaTopInset = minimumDynamicIslandSafeAreaTopInset
         self.keyboardDismissTargets = keyboardDismissTargets
         self.dismissKeyboardBeforeRunningControlActions = dismissKeyboardBeforeRunningControlActions
+        self.emptySpaceTapPolicy = emptySpaceTapPolicy
+        self.composerBusyFocusPolicy = composerBusyFocusPolicy
         self.sessionSwitcherPresentation = sessionSwitcherPresentation
         self.sessionSwitcherCoverage = sessionSwitcherCoverage
     }
@@ -220,8 +234,15 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         isAssistantPresented ? .respectedByAssistant : .ignoredByShell
     }
 
+    public func composerAllowsFocus(isBusy: Bool) -> Bool {
+        switch composerBusyFocusPolicy {
+        case .focusableWhileGenerating:
+            return true
+        }
+    }
+
     public func sessionSwitcherWidth(containerWidth: Int) -> Int {
-        max(180, containerWidth / 2)
+        max(180, containerWidth * 3 / 5)
     }
 
     public static let fullScreenAssistant = ConversationPagePresentation(
