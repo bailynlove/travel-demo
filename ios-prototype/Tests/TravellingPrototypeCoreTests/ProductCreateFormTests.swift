@@ -95,6 +95,55 @@ final class ProductCreateFormTests: XCTestCase {
         XCTAssertEqual(request.styleTags.pace, "特种兵")
     }
 
+    // MARK: #98 — date range picker replaces the trip-duration stepper
+
+    /// #98 — the form no longer takes 旅行时长 as a primary input; the day count is
+    /// derived from the catalog's start/end dates (2026-06-24 → 2026-06-29 = 6 天).
+    func testTripDayCountIsDerivedFromCatalogDateRange() {
+        let form = CreatePlanningForm(catalog: catalog)
+
+        XCTAssertEqual(form.startDate, "2026-06-24")
+        XCTAssertEqual(form.endDate, "2026-06-29")
+        XCTAssertEqual(form.tripDayCount, 6, "day count is derived from the date range, not a stepper")
+        XCTAssertEqual(form.planningRequest().tripDayCount, 6)
+    }
+
+    /// #98 — selecting a date range updates both dates and the derived day count.
+    func testSetDateRangeUpdatesDatesAndDerivedDayCount() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        form.setDateRange(start: "2026-07-01", end: "2026-07-04")
+
+        XCTAssertEqual(form.startDate, "2026-07-01")
+        XCTAssertEqual(form.endDate, "2026-07-04")
+        XCTAssertEqual(form.tripDayCount, 4)
+        XCTAssertEqual(form.planningRequest().tripDayCount, 4)
+    }
+
+    /// #98 — a return date earlier than the departure date is rejected; the range
+    /// collapses to a single day instead of producing a negative/zero count.
+    func testSetDateRangeRejectsEndDateEarlierThanStartDate() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        form.setDateRange(start: "2026-07-05", end: "2026-07-01")
+
+        XCTAssertEqual(form.tripDayCount, 1, "end before start collapses to a 1-day range")
+        XCTAssertFalse(form.endDate < form.startDate, "endDate is never earlier than startDate")
+    }
+
+    /// #98 — the request, prompt, and generated album all use the selected dates
+    /// and the derived day count.
+    func testPlanningRequestCarriesSelectedDatesAndDerivedDayCount() {
+        var form = CreatePlanningForm(catalog: catalog)
+
+        form.setDateRange(start: "2026-08-10", end: "2026-08-13")
+
+        let request = form.planningRequest()
+        XCTAssertEqual(request.startDate, "2026-08-10")
+        XCTAssertEqual(request.endDate, "2026-08-13")
+        XCTAssertEqual(request.tripDayCount, 4)
+    }
+
     func testLocationPickerShellUpdatesRouteFieldsAndPlanningRequest() {
         var form = CreatePlanningForm(catalog: catalog)
 

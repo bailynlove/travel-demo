@@ -297,6 +297,11 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var pendingOverlayDestination: OverlayFollowUpDestination?
     public var tripAlbumReturnDestination: TripAlbumReturnDestination
     public var tripAlbumPresentationLayer: TripAlbumPresentationLayer
+    /// #97 — events backing the 旅行中 bar. Defaults to the design reference for
+    /// the prototype shell; the real app overrides this with events derived from
+    /// saved trips (`ProductStore.inProgressEvents`), and hides the bar when empty
+    /// instead of falling back to bundled mock data.
+    public var inProgressEvents: [InProgressEvent]
 
     public init(
         activeView: InteractionPrimaryView = .home,
@@ -309,7 +314,8 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         selectedPlaceStopID: String? = nil,
         pendingOverlayDestination: OverlayFollowUpDestination? = nil,
         tripAlbumReturnDestination: TripAlbumReturnDestination = .primarySurface,
-        tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface
+        tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface,
+        inProgressEvents: [InProgressEvent] = InProgressEvents.designReference
     ) {
         self.activeView = activeView
         self.inProgressIndex = inProgressIndex
@@ -322,6 +328,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.pendingOverlayDestination = pendingOverlayDestination
         self.tripAlbumReturnDestination = tripAlbumReturnDestination
         self.tripAlbumPresentationLayer = tripAlbumPresentationLayer
+        self.inProgressEvents = inProgressEvents
     }
 
     public var dockMode: InteractionDockMode {
@@ -361,13 +368,20 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     }
 
     public var currentInProgressEvent: InProgressEvent {
-        let events = InProgressEvents.designReference
-        let index = min(max(inProgressIndex, 0), events.count - 1)
-        return events[index]
+        guard !inProgressEvents.isEmpty else {
+            return InProgressEvent(kind: .trip, tag: "", title: "", subtitle: "", progress: 0)
+        }
+        let index = min(max(inProgressIndex, 0), inProgressEvents.count - 1)
+        return inProgressEvents[index]
     }
 
+    /// #97 — true when there is at least one real in-progress event to show. The
+    /// bar is hidden (not rendered) when this is false.
+    public var hasInProgressEvent: Bool { !inProgressEvents.isEmpty }
+
     public mutating func showNextInProgressEvent() {
-        let maxIndex = InProgressEvents.designReference.count - 1
+        let maxIndex = inProgressEvents.count - 1
+        guard maxIndex >= 0 else { return }
         inProgressIndex = min(inProgressIndex + 1, maxIndex)
     }
 
@@ -436,9 +450,21 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripLibraryPresented = false
     }
 
+    public var canOpenMeSidebarFromEdgeDrag: Bool {
+        let isPrimarySurface =
+            !isTripNowPresented &&
+            !isTripAlbumPresented &&
+            !isTripLibraryPresented &&
+            selectedPlaceStopID == nil &&
+            pendingOverlayDestination == nil
+        return isPrimarySurface && (activeView == .home || activeView == .watch)
+    }
+
     public mutating func completeMeSidebarDrag(fromLeftEdge: Bool, translationX: Double, sidebarWidth: Double) {
-        guard fromLeftEdge else { return }
-        isMeSidebarOpen = translationX > sidebarWidth * 0.4
+        guard fromLeftEdge, canOpenMeSidebarFromEdgeDrag else { return }
+        if translationX > sidebarWidth * 0.4 {
+            isMeSidebarOpen = true
+        }
     }
 
     public mutating func openTripAlbum() {
@@ -537,6 +563,55 @@ public enum SidebarGestureAttachment: String, Codable, Equatable, Sendable {
 public enum FloatingGlassHitPolicy {
     public static let decorativeChromeAllowsHitTesting = false
     public static let sidebarGestureAttachment: SidebarGestureAttachment = .simultaneous
+}
+
+public enum SwipeDeleteRowDragResult: String, Codable, Equatable, Sendable {
+    case revealDelete
+    case close
+}
+
+public struct SwipeDeleteRowIntent: Codable, Equatable, Sendable {
+    public static let revealWidth: Double = 78
+    public private(set) var offsetX: Double
+    private var suppressNextTap: Bool
+
+    public init(offsetX: Double = 0, suppressNextTap: Bool = false) {
+        self.offsetX = offsetX
+        self.suppressNextTap = suppressNextTap
+    }
+
+    public mutating func updateDrag(translationX: Double) {
+        if translationX < 0 {
+            offsetX = max(-Self.revealWidth, translationX)
+        } else if offsetX < 0 {
+            offsetX = min(0, -Self.revealWidth + translationX)
+        }
+    }
+
+    public mutating func completeDrag(translationX: Double, predictedEndTranslationX: Double) -> SwipeDeleteRowDragResult {
+        let wasHorizontalSwipe = abs(translationX) >= 12 || abs(predictedEndTranslationX) >= 24
+        suppressNextTap = wasHorizontalSwipe
+        let shouldReveal = translationX < -32 || predictedEndTranslationX < -72
+        offsetX = shouldReveal ? -Self.revealWidth : 0
+        return shouldReveal ? .revealDelete : .close
+    }
+
+    public mutating func consumeTapToOpen() -> Bool {
+        if suppressNextTap {
+            suppressNextTap = false
+            return false
+        }
+        guard offsetX == 0 else {
+            offsetX = 0
+            return false
+        }
+        return true
+    }
+
+    public mutating func reset() {
+        offsetX = 0
+        suppressNextTap = false
+    }
 }
 
 public struct TripLibrarySelectionState: Codable, Equatable, Sendable {

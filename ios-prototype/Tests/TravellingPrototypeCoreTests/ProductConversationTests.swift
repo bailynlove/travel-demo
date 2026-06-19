@@ -152,8 +152,37 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(session.messages[1].text.contains("```json"), "invalid payload should remain visible instead of being dropped")
     }
 
+    func testAssistantMarkdownBlocksPreserveParagraphListAndTableStructure() {
+        let markdown = """
+        第一天先错峰。
+
+        - 清水寺
+        - 伏见稻荷
+
+        | 时间 | 安排 |
+        | --- | --- |
+        | 08:30 | 清水寺 |
+        | 16:30 | 伏见稻荷 |
+        """
+
+        let blocks = AssistantMarkdownRenderer.blocks(from: markdown)
+
+        XCTAssertEqual(blocks, [
+            .paragraph("第一天先错峰。"),
+            .list(["清水寺", "伏见稻荷"]),
+            .table(headers: ["时间", "安排"], rows: [["08:30", "清水寺"], ["16:30", "伏见稻荷"]])
+        ])
+    }
+
     func testPlanningGenerationStreamsThroughPlannerAndPersistsTrip() async throws {
-        let engine = ScriptedLLMEngine(responses: ["query", "extract", "端侧研究：清晨先去清水寺，午后伏见稻荷。"])
+        let reply = """
+        端侧研究：清晨先去清水寺，午后伏见稻荷。
+
+        ```json
+        \(albumJSON(title: "大阪 · 京都"))
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", reply])
         let session = ConversationSession(engine: engine)
         let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
 
@@ -170,7 +199,31 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(prompts, 3, "deep generation must use the planning workflow, not quick chat")
     }
 
+    func testPlanningGenerationUsesModelAlbumPayloadInsteadOfFixedTemplate() async throws {
+        let reply = """
+        ## 金泽慢旅
+
+        请按这份模型规划生成专辑。
+
+        ```json
+        \(albumJSON(title: "金泽慢旅"))
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", reply])
+        let session = ConversationSession(engine: engine)
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: ProductStore.defaultRequest, mode: .deep, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "金泽慢旅")
+        XCTAssertEqual(store.trips.first?.title, "金泽慢旅")
+        XCTAssertEqual(store.currentProjection.days[0].stops[0].name, "大阪城")
+        XCTAssertEqual(store.currentProjection.days.count, 3)
+    }
+
     func testPlanningGenerationKeepsStreamedThinkingSeparateAndCollapsible() async throws {
+        // #101: prose with no album is a parse failure, but the streamed thinking
+        // is still retained in its own collapsible field.
         let thinking = "思考：先按清晨错峰，再把伏见稻荷放到黄昏。"
         let engine = ScriptedLLMEngine(responses: ["query", "extract", thinking])
         let session = ConversationSession(engine: engine)
@@ -180,8 +233,8 @@ final class ProductConversationTests: XCTestCase {
 
         XCTAssertEqual(session.messages[1].thinkingText, thinking)
         XCTAssertTrue(session.messages[1].isThinkingCollapsed)
-        XCTAssertTrue(session.messages[1].text.contains("已生成旅行计划专辑"))
-        XCTAssertFalse(session.messages[1].text.contains("```json"))
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("已生成旅行计划专辑"))
 
         session.toggleThinking(forMessageID: session.messages[1].id)
 
@@ -198,7 +251,8 @@ final class ProductConversationTests: XCTestCase {
 
         XCTAssertFalse(session.messages[1].thinkingText.contains("We need to plan"))
         XCTAssertTrue(session.messages[1].thinkingText.contains("正在用中文整理"))
-        XCTAssertTrue(session.messages[1].text.contains("已生成旅行计划专辑"))
+        XCTAssertNotNil(session.messages[1].generationError, "no album → parse failure, not a success claim")
+        XCTAssertFalse(session.messages[1].text.contains("已生成旅行计划专辑"))
     }
 
     func testPlanningGenerationShowsImmediateChineseStatusBeforeFirstTokenAndRecordsLatency() async throws {
@@ -236,8 +290,78 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(prompts.allSatisfy { $0.system.contains("请用中文输出思考过程和最终答复") })
     }
 
+    func testPlanningGenerationPromptCarriesTravelDuration() async throws {
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["自然风光"], companions: "朋友", budget: "舒适"),
+            freeText: "",
+            startDate: "2026-06-24",
+            endDate: "2026-06-28",
+            tripDayCount: 5,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", "思考：安排五天。"])
+        let session = ConversationSession(engine: engine)
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .deep, store: store)
+
+        XCTAssertTrue(session.messages[0].text.contains("5 天"))
+        let prompts = await engine.prompts
+        XCTAssertTrue(prompts.allSatisfy { $0.system.contains("5 天") })
+    }
+
+    // MARK: #101 — parse failure keeps the model text and surfaces a retry state, no save
+
+    /// #101 — when the model album fails to parse, the conversation keeps the
+    /// model's generated text, surfaces an explicit failure/retry state, does NOT
+    /// show a success album, and does NOT persist a template trip.
+    func testPlanningParseFailureKeepsModelTextAndSurfacesRetryWithoutSaving() async throws {
+        let truncated = "研究：清晨先去清水寺，午后伏见稻荷。\n```json\n{\"title\":\"关西\""
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", truncated])
+        let session = ConversationSession(engine: engine)
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: ProductStore.defaultRequest, mode: .deep, store: store)
+
+        XCTAssertEqual(store.trips.count, 0, "no template trip is persisted on parse failure")
+        XCTAssertNil(session.messages[1].album, "no success album is shown on parse failure")
+        XCTAssertNotNil(session.messages[1].generationError, "an explicit failure/retry state is surfaced")
+        XCTAssertTrue(session.messages[1].text.contains("清水寺"), "the model's generated text is retained")
+        XCTAssertFalse(session.messages[1].text.contains("已生成旅行计划专辑"), "parse failure must not claim success")
+    }
+
+    /// #101 — on a successful model album, no failure state is surfaced and the
+    /// saved album is fully model-driven.
+    func testPlanningSuccessSurfacesNoFailureAndSavesModelAlbum() async throws {
+        let reply = """
+        ## 金泽慢旅
+
+        ```json
+        \(albumJSON(title: "金泽慢旅"))
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", reply])
+        let session = ConversationSession(engine: engine)
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: ProductStore.defaultRequest, mode: .deep, store: store)
+
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertEqual(session.messages[1].album?.title, "金泽慢旅")
+        XCTAssertEqual(store.trips.first?.title, "金泽慢旅")
+        XCTAssertTrue(session.messages[1].text.contains("已生成旅行计划专辑"))
+    }
+
     func testConversationStoreRestoresLatestSessionWithMessagesAlbumAndMode() async throws {
-        let engine = ScriptedLLMEngine(responses: ["query", "extract", "端侧研究：清晨先去清水寺，午后伏见稻荷。"])
+        let reply = """
+        ```json
+        \(albumJSON(title: "关西的初夏"))
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["query", "extract", reply])
         let store = ConversationStore(engine: engine)
         let productStore = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
 
@@ -262,26 +386,69 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(session.messages.isEmpty)
     }
 
-    func testConversationStoreCanSwitchHistoryAndStartNewSession() async {
-        let store = ConversationStore(engine: ScriptedLLMEngine(responses: ["甲", "乙"]))
+    // MARK: #96 — 生成规划 always opens a new conversation, isolated from prior plans
 
-        let first = store.resumeLatestOrCreate()
-        await first.send("第一段")
+    private func planRequest(destinations: [String]) -> PlanningRequest {
+        PlanningRequest(
+            origin: "上海",
+            destinations: destinations,
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "",
+            startDate: "2026-06-24",
+            endDate: "2026-06-26",
+            tripDayCount: 3,
+            memorySnapshot: ""
+        )
+    }
 
-        let second = store.startNewSession()
-        await second.send("第二段")
+    /// #96 — each 生成规划 starts a brand-new session; the second plan's prompt
+    /// and messages do not contain the first plan's content, and history is kept.
+    func testGeneratePlanStartsNewIsolatedSessionEachTime() async throws {
+        let albumA = "```json\n\(albumJSON(title: "大阪之旅"))\n```"
+        let albumB = "```json\n\(albumJSON(title: "北海道之旅"))\n```"
+        let engine = ScriptedLLMEngine(responses: ["q", "e", albumA, "q", "e", albumB])
+        let store = ConversationStore(engine: engine)
+        let productStore = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
 
-        XCTAssertEqual(store.summaries.count, 2)
-        XCTAssertEqual(store.summaries.first?.id, second.id)
-        XCTAssertTrue(store.summaries.first?.isCurrent == true)
+        let sessionA = await store.generatePlan(request: planRequest(destinations: ["大阪"]), mode: .deep, store: productStore)
+        let sessionB = await store.generatePlan(request: planRequest(destinations: ["北海道"]), mode: .deep, store: productStore)
 
-        store.selectSession(id: first.id)
-        XCTAssertTrue(store.currentSession === first)
-        XCTAssertEqual(store.currentSession?.messages.first?.text, "第一段")
+        XCTAssertNotEqual(sessionA.id, sessionB.id, "each plan opens a new session")
+        XCTAssertEqual(store.sessions.count, 2)
+        XCTAssertTrue(store.currentSession === sessionB, "the latest plan's session is current")
 
-        let third = store.startNewSession()
-        XCTAssertEqual(store.sessions.count, 3)
-        XCTAssertTrue(store.currentSession === third)
-        XCTAssertTrue(third.messages.isEmpty)
+        // New session contains this plan's request and model response.
+        XCTAssertEqual(sessionB.messages.count, 2)
+        XCTAssertEqual(sessionB.messages.map(\.role), [.user, .assistant])
+        XCTAssertEqual(sessionB.messages[1].album?.title, "北海道之旅")
+
+        // The second session does NOT inherit the first plan's user prompt/context.
+        let bCombined = sessionB.messages.map(\.text).joined()
+        XCTAssertFalse(bCombined.contains("帮我规划大阪"), "the second plan must not carry the first plan's prompt")
+        XCTAssertTrue(bCombined.contains("帮我规划北海道"))
+
+        // History is retained and still viewable.
+        XCTAssertTrue(store.sessions.contains(where: { $0.id == sessionA.id }))
+        XCTAssertEqual(sessionA.messages[1].album?.title, "大阪之旅")
+    }
+
+    /// #96 — even when a prior session exists, 生成规划 does not reuse it.
+    func testGeneratePlanDoesNotReuseExistingSession() async throws {
+        let album = "```json\n\(albumJSON(title: "金泽慢旅"))\n```"
+        let engine = ScriptedLLMEngine(responses: ["闲聊回复", "q", "e", album])
+        let store = ConversationStore(engine: engine)
+
+        let existing = store.resumeLatestOrCreate()
+        await existing.send("先聊两句")
+
+        let productStore = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let planned = await store.generatePlan(request: planRequest(destinations: ["金泽"]), mode: .deep, store: productStore)
+
+        XCTAssertNotEqual(planned.id, existing.id, "planning must not reuse the existing chat session")
+        XCTAssertEqual(store.sessions.count, 2)
+        XCTAssertTrue(store.currentSession === planned)
+        XCTAssertEqual(planned.messages.count, 2, "the planning session starts fresh, no carried-over chat messages")
+        XCTAssertFalse(planned.messages.contains(where: { $0.text.contains("先聊两句") }))
     }
 }

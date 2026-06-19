@@ -478,6 +478,88 @@ public struct TravelPlanAlbum: Codable, Equatable, Sendable {
             trip: output.tripNowProjection
         )
     }
+
+    public func planningOutput(request: PlanningRequest) -> ProductV1PlanningOutput {
+        let domainTrip = DomainTrip(
+            id: "trip-\(title)",
+            title: title,
+            subtitle: cover.subtitle,
+            origin: request.origin,
+            destinations: destinations.isEmpty ? request.destinations : destinations,
+            waypoints: request.waypoints,
+            startDate: request.startDate,
+            endDate: request.endDate,
+            styleTags: request.styleTags,
+            status: .confirmed,
+            days: trip.days.enumerated().map { offset, day in
+                DomainDay(
+                    id: "day-\(day.id)",
+                    index: offset,
+                    date: dateString(from: request.startDate, addingDays: offset),
+                    city: day.city,
+                    theme: day.theme,
+                    stops: day.stops.enumerated().map { stopOffset, stop in
+                        DomainStop(
+                            id: stop.id,
+                            order: stopOffset,
+                            kind: stop.kind,
+                            plannedStart: stop.time,
+                            plannedDurationMin: durationMinutes(from: stop.duration),
+                            budgetCents: nil,
+                            place: DomainPlace(
+                                id: stop.id,
+                                name: stop.name,
+                                category: stop.kind.rawValue,
+                                lat: 0,
+                                lng: 0,
+                                sourceRefs: [.init(provider: "model", externalID: stop.id)]
+                            )
+                        )
+                    }
+                )
+            }
+        )
+        let guideCards = domainTrip.days.flatMap(\.stops).map { stop in
+            GuideCard(
+                id: "guide-\(stop.id)",
+                placeID: stop.place.id,
+                tips: keySuggestions.first ?? stop.place.name,
+                bestTime: stop.plannedStart,
+                mustTry: [stop.place.name],
+                trustScore: 0.75,
+                isVerified: true,
+                styleMatch: 0.8,
+                source: stop.place.sourceRefs.first ?? .init(provider: "model", externalID: stop.id)
+            )
+        }
+        return ProductV1PlanningOutput(
+            trip: domainTrip,
+            guideCards: guideCards,
+            watchItems: WatchItemExtractor.extract(from: domainTrip),
+            tripNowProjection: trip
+        )
+    }
+
+    private func dateString(from startDate: String, addingDays offset: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: startDate),
+              let shifted = formatter.calendar.date(byAdding: .day, value: offset, to: date) else {
+            return startDate
+        }
+        return formatter.string(from: shifted)
+    }
+
+    private func durationMinutes(from text: String) -> Int {
+        let digits = text.filter(\.isNumber)
+        guard let value = Int(digits) else { return 60 }
+        if text.localizedCaseInsensitiveContains("h") || text.contains("小时") {
+            return value * 60
+        }
+        return value
+    }
 }
 
 public struct ParsedAssistantReply: Equatable, Sendable {
@@ -533,6 +615,96 @@ public enum AssistantReplyParser {
     }
 }
 
+public enum AssistantMarkdownBlock: Codable, Equatable, Sendable {
+    case paragraph(String)
+    case list([String])
+    case table(headers: [String], rows: [[String]])
+}
+
+public enum AssistantMarkdownRenderer {
+    public static func blocks(from markdown: String) -> [AssistantMarkdownBlock] {
+        let lines = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+        var blocks: [AssistantMarkdownBlock] = []
+        var paragraph: [String] = []
+        var index = 0
+
+        func flushParagraph() {
+            let text = paragraph
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            if !text.isEmpty {
+                blocks.append(.paragraph(text))
+            }
+            paragraph.removeAll()
+        }
+
+        while index < lines.count {
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                flushParagraph()
+                index += 1
+                continue
+            }
+
+            if isTableHeader(at: index, lines: lines) {
+                flushParagraph()
+                let headers = tableCells(from: lines[index])
+                index += 2
+                var rows: [[String]] = []
+                while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    rows.append(tableCells(from: lines[index]))
+                    index += 1
+                }
+                blocks.append(.table(headers: headers, rows: rows))
+                continue
+            }
+
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                flushParagraph()
+                var items: [String] = []
+                while index < lines.count {
+                    let itemLine = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard itemLine.hasPrefix("- ") || itemLine.hasPrefix("* ") else { break }
+                    items.append(String(itemLine.dropFirst(2)).trimmingCharacters(in: .whitespaces))
+                    index += 1
+                }
+                blocks.append(.list(items))
+                continue
+            }
+
+            paragraph.append(line)
+            index += 1
+        }
+
+        flushParagraph()
+        return blocks
+    }
+
+    private static func isTableHeader(at index: Int, lines: [String]) -> Bool {
+        guard index + 1 < lines.count else { return false }
+        let header = lines[index].trimmingCharacters(in: .whitespaces)
+        let divider = lines[index + 1].trimmingCharacters(in: .whitespaces)
+        guard header.hasPrefix("|"), header.hasSuffix("|"),
+              divider.hasPrefix("|"), divider.hasSuffix("|") else { return false }
+        return tableCells(from: divider).allSatisfy { cell in
+            let trimmed = cell.trimmingCharacters(in: .whitespaces)
+            return !trimmed.isEmpty && trimmed.allSatisfy { $0 == "-" || $0 == ":" }
+        }
+    }
+
+    private static func tableCells(from line: String) -> [String] {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") { trimmed.removeLast() }
+        return trimmed
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
 /// 对话页 session (#28). Holds the message history and streams the assistant
 /// reply token-by-token IN ORDER onto the main actor (via an AsyncStream bridge,
 /// so out-of-order Task hops can't scramble the text). UI binds to `messages`.
@@ -549,6 +721,10 @@ public final class ConversationSession {
         public var isThinkingCollapsed: Bool
         public var firstTokenLatencyMilliseconds: Int?
         public var album: TravelPlanAlbum?
+        /// Non-nil when this assistant turn failed to produce a usable plan (#101).
+        /// The conversation keeps the model's text and surfaces a retry state
+        /// instead of claiming success.
+        public var generationError: String?
 
         public init(
             id: Int,
@@ -557,7 +733,8 @@ public final class ConversationSession {
             thinkingText: String = "",
             isThinkingCollapsed: Bool = true,
             firstTokenLatencyMilliseconds: Int? = nil,
-            album: TravelPlanAlbum? = nil
+            album: TravelPlanAlbum? = nil,
+            generationError: String? = nil
         ) {
             self.id = id
             self.role = role
@@ -566,6 +743,7 @@ public final class ConversationSession {
             self.isThinkingCollapsed = isThinkingCollapsed
             self.firstTokenLatencyMilliseconds = firstTokenLatencyMilliseconds
             self.album = album
+            self.generationError = generationError
         }
     }
 
@@ -577,9 +755,11 @@ public final class ConversationSession {
 
     private let engine: any LLMEngine
 
-    public init(id: UUID = UUID(), engine: any LLMEngine) {
+    public init(id: UUID = UUID(), engine: any LLMEngine, messages: [Message] = [], mode: PlanningMode = .quick) {
         self.id = id
         self.engine = engine
+        self.messages = messages
+        self.mode = mode
         self.updatedAt = Date()
     }
 
@@ -675,7 +855,7 @@ public final class ConversationSession {
             }
         }
 
-        let output = await generation.value
+        let outcome = await generation.value
         if mode == .deep {
             messages[assistantIndex].thinkingText = Self.displayableChineseThinking(
                 from: messages[assistantIndex].thinkingText,
@@ -683,23 +863,38 @@ public final class ConversationSession {
             )
         }
         let streamedText = mode == .deep ? messages[assistantIndex].thinkingText : messages[assistantIndex].text
-        let advice = if streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            output.guideCards.first?.tips ?? "已生成新行程。"
-        } else {
-            streamedText
+
+        switch outcome {
+        case .success(let output):
+            let advice = if streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                output.guideCards.first?.tips ?? "已生成新行程。"
+            } else {
+                streamedText
+            }
+            let album = TravelPlanAlbum(output: output)
+            let finalAdvice = "已生成旅行计划专辑。\n\n核心建议：\(advice)"
+            let mergedReply: String
+            if let fence = AssistantReplyParser.encodeAlbumFence(album) {
+                mergedReply = "\(finalAdvice)\n\n\(fence)"
+            } else {
+                mergedReply = finalAdvice
+            }
+            let parsed = AssistantReplyParser.parse(mergedReply)
+            messages[assistantIndex].text = parsed.markdownText
+            messages[assistantIndex].album = parsed.album
+            messages[assistantIndex].generationError = nil
+            _ = store.ingest(output)
+        case .parseFailure(_, let reason):
+            // #101: keep the model's text, surface an explicit retry state, and do
+            // NOT persist a fixed-template album.
+            let failureMessage = reason.displayMessage + "请重新生成或重试。"
+            let modelText = streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "模型未返回可解析内容。"
+                : streamedText
+            messages[assistantIndex].album = nil
+            messages[assistantIndex].generationError = failureMessage
+            messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(modelText)"
         }
-        let album = TravelPlanAlbum(output: output)
-        let finalAdvice = "已生成旅行计划专辑。\n\n核心建议：\(advice)"
-        let mergedReply: String
-        if let fence = AssistantReplyParser.encodeAlbumFence(album) {
-            mergedReply = "\(finalAdvice)\n\n\(fence)"
-        } else {
-            mergedReply = finalAdvice
-        }
-        let parsed = AssistantReplyParser.parse(mergedReply)
-        messages[assistantIndex].text = parsed.markdownText
-        messages[assistantIndex].album = parsed.album
-        _ = store.ingest(output)
         noteActivity()
         isBusy = false
     }
@@ -724,7 +919,7 @@ public final class ConversationSession {
     private static func planningPrompt(for request: PlanningRequest) -> String {
         let destination = request.destinations.joined(separator: "、")
         let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
-        return "帮我规划\(destination)的行程，节奏强度 \(request.styleTags.pacePercent)%（越接近100%越偏特种兵，越接近0%越偏休闲慢游），当前偏向\(request.styleTags.pace)，主题：\(themes)。"
+        return "帮我规划\(destination)的 \(request.tripDayCount) 天行程，节奏强度 \(request.styleTags.pacePercent)%（越接近100%越偏特种兵，越接近0%越偏休闲慢游），当前偏向\(request.styleTags.pace)，主题：\(themes)。"
     }
 
     private static let preFirstTokenStatusText = "正在准备上下文，马上开始中文研究。"
@@ -761,9 +956,20 @@ public final class ConversationStore {
     public private(set) var currentSessionID: UUID?
 
     private let engine: any LLMEngine
+    private let repository: SwiftDataTripRepository?
 
-    public init(engine: any LLMEngine) {
+    public init(engine: any LLMEngine, repository: SwiftDataTripRepository? = nil) {
         self.engine = engine
+        self.repository = repository
+        if let repository {
+            sessions = (try? repository.loadConversationSessions(engine: engine)) ?? []
+            currentSessionID = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.id
+        }
+    }
+
+    public func save() {
+        guard let repository else { return }
+        try? repository.saveConversationSessions(sessions)
     }
 
     public var currentSession: ConversationSession? {
@@ -802,6 +1008,16 @@ public final class ConversationStore {
         let session = ConversationSession(engine: engine)
         sessions.append(session)
         currentSessionID = session.id
+        return session
+    }
+
+    /// #96 — 生成规划 always opens a NEW conversation session for this plan,
+    /// so the model is never polluted by a prior plan's destinations/dates/themes.
+    /// Prior sessions stay in history for review. The new session becomes current.
+    @discardableResult
+    public func generatePlan(request: PlanningRequest, mode: PlanningMode, store: ProductStore) async -> ConversationSession {
+        let session = startNewSession()
+        await session.generateTrip(from: request, mode: mode, store: store)
         return session
     }
 

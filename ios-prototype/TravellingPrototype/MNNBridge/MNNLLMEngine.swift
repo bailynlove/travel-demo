@@ -28,10 +28,13 @@ actor MNNLLMEngine: LLMEngine {
         guard loaded else { return LLMResponse(text: "", toolCalls: []) }
 
         let thinking = (mode == .thinking)
+        // #100: a prompt may carry a per-turn output ceiling (the planning path
+        // lifts it ~10x). Fall back to the engine default when unset.
+        let effectiveMaxNewTokens = prompt.maxOutputTokens ?? maxNewTokens
         let text = bridge.response(
             for: prompt.system,
             thinking: thinking,
-            maxNewTokens: maxNewTokens,
+            maxNewTokens: effectiveMaxNewTokens,
             onToken: onToken.map { cb in { chunk in cb(chunk) } }
         )
 

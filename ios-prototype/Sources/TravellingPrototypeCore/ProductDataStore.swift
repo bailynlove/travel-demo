@@ -76,11 +76,13 @@ extension Bundle {
 public struct HomeContent: Codable, Equatable, Sendable {
     public let dateWeatherText: String
     public let greeting: String
-    public let upcoming: HomeUpcomingTripCard
+    /// #99 — nil when there is no real upcoming trip, so the 即将出发 section is
+    /// hidden instead of falling back to a bundled mock card.
+    public let upcoming: HomeUpcomingTripCard?
     public let tripCountText: String
     public let trips: [HomeTripSummary]
 
-    public init(dateWeatherText: String, greeting: String, upcoming: HomeUpcomingTripCard, tripCountText: String, trips: [HomeTripSummary]) {
+    public init(dateWeatherText: String, greeting: String, upcoming: HomeUpcomingTripCard?, tripCountText: String, trips: [HomeTripSummary]) {
         self.dateWeatherText = dateWeatherText
         self.greeting = greeting
         self.upcoming = upcoming
@@ -317,6 +319,51 @@ public struct JournalStopData: Codable, Equatable, Identifiable, Sendable {
 // faithful projection of the full day/stop graph.
 
 @Model
+public final class SDConversationSession {
+    @Attribute(.unique) public var id: UUID
+    public var mode: String
+    public var updatedAt: Date
+    @Relationship(deleteRule: .cascade)
+    public var messages: [SDConversationMessage]
+
+    public init(id: UUID, mode: String, updatedAt: Date, messages: [SDConversationMessage] = []) {
+        self.id = id
+        self.mode = mode
+        self.updatedAt = updatedAt
+        self.messages = messages
+    }
+}
+
+@Model
+public final class SDConversationMessage {
+    public var id: Int
+    public var role: String
+    public var text: String
+    public var thinkingText: String
+    public var isThinkingCollapsed: Bool
+    public var firstTokenLatencyMilliseconds: Int?
+    public var albumJSON: Data?
+
+    public init(
+        id: Int,
+        role: String,
+        text: String,
+        thinkingText: String,
+        isThinkingCollapsed: Bool,
+        firstTokenLatencyMilliseconds: Int? = nil,
+        albumJSON: Data? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.thinkingText = thinkingText
+        self.isThinkingCollapsed = isThinkingCollapsed
+        self.firstTokenLatencyMilliseconds = firstTokenLatencyMilliseconds
+        self.albumJSON = albumJSON
+    }
+}
+
+@Model
 public final class SDTrip {
     @Attribute(.unique) public var id: String
     public var title: String
@@ -387,7 +434,7 @@ public final class SwiftDataTripRepository {
 
     public init(inMemory: Bool = false) throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: inMemory)
-        container = try ModelContainer(for: SDTrip.self, SDWatchItem.self, SDPricePoint.self, configurations: config)
+        container = try ModelContainer(for: SDTrip.self, SDWatchItem.self, SDPricePoint.self, SDConversationSession.self, SDConversationMessage.self, configurations: config)
     }
 
     public init(container: ModelContainer) {
@@ -497,6 +544,62 @@ public final class SwiftDataTripRepository {
         var descriptor = FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
+    }
+
+    // MARK: Conversation sessions
+
+    public func saveConversationSessions(_ sessions: [ConversationSession]) throws {
+        // Remove all existing sessions first
+        let existing = try context.fetch(FetchDescriptor<SDConversationSession>())
+        for row in existing {
+            context.delete(row)
+        }
+        for session in sessions {
+            let messages = session.messages.map { msg in
+                SDConversationMessage(
+                    id: msg.id,
+                    role: msg.role == .user ? "user" : "assistant",
+                    text: msg.text,
+                    thinkingText: msg.thinkingText,
+                    isThinkingCollapsed: msg.isThinkingCollapsed,
+                    firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
+                    albumJSON: msg.album.flatMap { try? encoder.encode($0) }
+                )
+            }
+            let row = SDConversationSession(
+                id: session.id,
+                mode: session.mode.rawValue,
+                updatedAt: session.updatedAt,
+                messages: messages
+            )
+            context.insert(row)
+        }
+        try context.save()
+    }
+
+    public func loadConversationSessions(engine: any LLMEngine) throws -> [ConversationSession] {
+        let rows = try context.fetch(FetchDescriptor<SDConversationSession>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]))
+        return rows.map { row in
+            let messages = row.messages.sorted { $0.id < $1.id }.map { msg -> ConversationSession.Message in
+                let album: TravelPlanAlbum? = msg.albumJSON.flatMap { try? decoder.decode(TravelPlanAlbum.self, from: $0) }
+                return ConversationSession.Message(
+                    id: msg.id,
+                    role: msg.role == "user" ? .user : .assistant,
+                    text: msg.text,
+                    thinkingText: msg.thinkingText,
+                    isThinkingCollapsed: msg.isThinkingCollapsed,
+                    firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
+                    album: album
+                )
+            }
+            let session = ConversationSession(
+                id: row.id,
+                engine: engine,
+                messages: messages,
+                mode: PlanningMode(rawValue: row.mode) ?? .quick
+            )
+            return session
+        }
     }
 
     // MARK: Ingestion

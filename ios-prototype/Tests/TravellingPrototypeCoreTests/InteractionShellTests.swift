@@ -267,6 +267,54 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(state.activeView, .watch)
     }
 
+    func testMeSidebarEdgeDragOnlyWorksOnHomeAndWatchPrimarySurfaces() {
+        var homeState = InteractionShellState(activeView: .home)
+        homeState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertTrue(homeState.isMeSidebarOpen)
+
+        var watchState = InteractionShellState(activeView: .watch)
+        watchState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertTrue(watchState.isMeSidebarOpen)
+
+        var createState = InteractionShellState(activeView: .create)
+        createState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertFalse(createState.isMeSidebarOpen)
+    }
+
+    func testMeSidebarEdgeDragIsDisabledOnOverlaySurfaces() {
+        var albumState = InteractionShellState(activeView: .home)
+        albumState.openTripAlbumFromHome()
+
+        albumState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertFalse(albumState.isMeSidebarOpen)
+        XCTAssertTrue(albumState.isTripAlbumPresented)
+
+        var tripNowState = InteractionShellState(activeView: .home)
+        _ = tripNowState.openCurrentInProgressEvent()
+        tripNowState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertFalse(tripNowState.isMeSidebarOpen)
+        XCTAssertTrue(tripNowState.isTripNowPresented)
+
+        var libraryState = InteractionShellState(activeView: .home)
+        libraryState.openTripLibraryFromHome()
+        libraryState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertFalse(libraryState.isMeSidebarOpen)
+        XCTAssertTrue(libraryState.isTripLibraryPresented)
+
+        var placeState = InteractionShellState(activeView: .watch)
+        placeState.openPlaceDetail(stopID: "stop-1")
+        placeState.completeMeSidebarDrag(fromLeftEdge: true, translationX: 150, sidebarWidth: 320)
+
+        XCTAssertFalse(placeState.isMeSidebarOpen)
+        XCTAssertEqual(placeState.selectedPlaceStopID, "stop-1")
+    }
+
     func testTripLibraryOpensFromHomeAllOrMeSidebar() {
         var state = InteractionShellState()
 
@@ -303,6 +351,38 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertFalse(selection.isSelectionMode)
         XCTAssertTrue(selection.selectedTripIDs.isEmpty)
         XCTAssertFalse(selection.canDeleteSelection)
+    }
+
+    func testSwipeDeleteRowIntentSeparatesHorizontalDragFromOpeningTrip() {
+        var intent = SwipeDeleteRowIntent()
+
+        intent.updateDrag(translationX: -54)
+        let dragResult = intent.completeDrag(translationX: -54, predictedEndTranslationX: -86)
+
+        XCTAssertEqual(dragResult, .revealDelete)
+        XCTAssertFalse(intent.consumeTapToOpen())
+        XCTAssertEqual(intent.offsetX, -78)
+
+        intent.reset()
+
+        XCTAssertTrue(intent.consumeTapToOpen())
+        XCTAssertEqual(intent.offsetX, 0)
+    }
+
+    func testSwipeDeleteRowIntentResetClosesRevealedDeleteState() {
+        var intent = SwipeDeleteRowIntent()
+
+        // Reveal delete button
+        intent.updateDrag(translationX: -54)
+        let dragResult = intent.completeDrag(translationX: -54, predictedEndTranslationX: -86)
+        XCTAssertEqual(dragResult, .revealDelete)
+        XCTAssertEqual(intent.offsetX, -SwipeDeleteRowIntent.revealWidth)
+
+        // Simulate delete button tap resetting the row
+        intent.reset()
+
+        XCTAssertEqual(intent.offsetX, 0)
+        XCTAssertTrue(intent.consumeTapToOpen())
     }
 
     func testAlbumAndPlaceDetailOverlayStackKeepsTripContext() {

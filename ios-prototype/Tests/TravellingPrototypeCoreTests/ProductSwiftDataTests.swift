@@ -18,7 +18,7 @@ final class ProductSwiftDataTests: XCTestCase {
         return ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request).trip
     }
 
-    private func request(destinations: [String], startDate: String) -> PlanningRequest {
+    private func request(destinations: [String], startDate: String, endDate: String? = nil, tripDayCount: Int = 2) -> PlanningRequest {
         PlanningRequest(
             origin: "上海",
             destinations: destinations,
@@ -26,9 +26,34 @@ final class ProductSwiftDataTests: XCTestCase {
             styleTags: .init(pace: "慢游", themes: ["历史古迹"], companions: "情侣", budget: "舒适"),
             freeText: "",
             startDate: startDate,
-            endDate: startDate,
+            endDate: endDate ?? startDate,
+            tripDayCount: tripDayCount,
             memorySnapshot: ""
         )
+    }
+
+    private func date(_ yyyy_mm_dd: String) -> Date {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: yyyy_mm_dd)!
+    }
+
+    func testProductStoreCanQueryWatchItemsByTripID() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        let output1 = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["杭州"], startDate: "2026-06-24"))
+        let output2 = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["苏州"], startDate: "2026-06-25"))
+        _ = store.ingest(output1)
+        _ = store.ingest(output2)
+
+        let itemsForFirst = store.watchItems(forTripID: output1.trip.id)
+        let itemsForSecond = store.watchItems(forTripID: output2.trip.id)
+
+        XCTAssertFalse(itemsForFirst.isEmpty)
+        XCTAssertFalse(itemsForSecond.isEmpty)
+        XCTAssertNotEqual(itemsForFirst.map(\.id), itemsForSecond.map(\.id))
     }
 
     func testRepositorySavesAndLoadsTripRoundTrip() throws {
@@ -83,6 +108,16 @@ final class ProductSwiftDataTests: XCTestCase {
         XCTAssertTrue(items.allSatisfy { $0.targetPriceCents != nil || $0.currentPriceCents != nil })
     }
 
+    func testGeneratedTripHonorsRequestedTravelDuration() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-24", tripDayCount: 4))
+
+        XCTAssertEqual(store.trips.first?.days.count, 4)
+        XCTAssertEqual(store.currentProjection.days.count, 4)
+        XCTAssertEqual(store.homeContent(fallback: ProductDataStore.bundled.home).trips.first?.note, "4 天 · 杭州")
+    }
+
     func testProductStoreHomeContentShowsGeneratedTrips() throws {
         let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
 
@@ -105,6 +140,86 @@ final class ProductSwiftDataTests: XCTestCase {
 
         XCTAssertEqual(home.trips.map(\.title), ["苏州", "南京"])
         XCTAssertEqual(home.tripCountText, "全部 2")
+    }
+
+    func testHomeTripsStayEmptyAfterDeletingAllRealTripsInsteadOfFallingBackToMockAlbums() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-24"))
+        let id = try XCTUnwrap(store.trips.first?.id)
+
+        store.deleteTrip(id: id)
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home, now: date("2026-06-19"))
+
+        XCTAssertTrue(home.trips.isEmpty)
+        XCTAssertEqual(home.tripCountText, "全部 0")
+        XCTAssertNil(home.upcoming, "#99: no mock 即将出发 card after all real trips are deleted")
+    }
+
+    // MARK: #99 — 即将出发 derives from real upcoming trips, no mock fallback
+
+    func testHomeUpcomingCardDerivedFromRealUpcomingTrip() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-07-01", endDate: "2026-07-03", tripDayCount: 3))
+
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home, now: now)
+
+        XCTAssertEqual(home.upcoming?.title, "杭州", "即将出发 comes from the real upcoming trip")
+    }
+
+    func testHomeUpcomingHiddenWhenNoUpcomingTrip() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home, now: now)
+
+        XCTAssertNil(home.upcoming, "no mock 即将出发 card when no real upcoming trip exists")
+    }
+
+    func testHomeUpcomingHiddenWhenOnlyTripIsAlreadyInProgress() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+        // Trip already underway (06-18 → 06-20) is 旅行中, not 即将出发.
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-18", endDate: "2026-06-20", tripDayCount: 3))
+
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home, now: now)
+
+        XCTAssertNil(home.upcoming, "an in-progress trip is not 即将出发")
+    }
+
+    // MARK: #97 — 旅行中 bar derives from real in-progress trips, no mock fallback
+
+    func testInProgressEventsDerivedFromRealInProgressTrip() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-18", endDate: "2026-06-20", tripDayCount: 3))
+
+        let events = store.inProgressEvents(now: now)
+
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.kind, .trip)
+        XCTAssertEqual(events.first?.tag, "行程中")
+        XCTAssertTrue(events.first?.title.contains("杭州") == true)
+        XCTAssertEqual(events.first?.progress ?? 0, 2.0 / 3.0, accuracy: 0.001, "day 2 of 3")
+    }
+
+    func testInProgressEventsEmptyWhenNoInProgressTrip() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-07-01", endDate: "2026-07-03", tripDayCount: 3))
+
+        XCTAssertTrue(store.inProgressEvents(now: now).isEmpty, "future trip is not 旅行中")
+    }
+
+    func testInProgressEventsEmptyAfterDeleteWithNoMockFallback() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let now = date("2026-06-19")
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-18", endDate: "2026-06-20", tripDayCount: 3))
+        let id = try XCTUnwrap(store.trips.first?.id)
+
+        store.deleteTrip(id: id)
+
+        XCTAssertTrue(store.inProgressEvents(now: now).isEmpty, "#97: deleting the in-progress trip must not fall back to a mock 旅行中 bar")
     }
 
     func testProductStoreDeletesMultipleTripsForTripLibrarySelection() throws {

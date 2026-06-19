@@ -94,6 +94,7 @@ public struct ProductV1PlanningEngine: Codable, Equatable, Sendable {
     public func generateTrip(from request: PlanningRequest) -> ProductV1PlanningOutput {
         let destinations = request.destinations.isEmpty ? ["目的地"] : request.destinations
         let title = destinations.joined(separator: " · ")
+        let dayCount = max(1, request.tripDayCount)
         let day0Stops = [
             DomainStop(
                 id: "transport-\(request.origin)-\(destinations[0])",
@@ -145,6 +146,39 @@ public struct ProductV1PlanningEngine: Codable, Equatable, Sendable {
             )
         ]
         let day1Stops = pathSolver.optimize(candidateStops, waypoints: request.waypoints)
+        let generatedDays = (0..<dayCount).map { index in
+            if index == 0 {
+                return DomainDay(
+                    id: "day-0",
+                    index: 0,
+                    date: dateString(from: request.startDate, addingDays: 0),
+                    city: destinations[0],
+                    theme: "抵达与入住",
+                    stops: day0Stops
+                )
+            }
+
+            if index == 1 {
+                return DomainDay(
+                    id: "day-1",
+                    index: 1,
+                    date: dateString(from: request.startDate, addingDays: 1),
+                    city: city,
+                    theme: "\(city)，慢走经典",
+                    stops: day1Stops
+                )
+            }
+
+            let extraCity = destinations[min(index % destinations.count, destinations.count - 1)]
+            return DomainDay(
+                id: "day-\(index)",
+                index: index,
+                date: dateString(from: request.startDate, addingDays: index),
+                city: extraCity,
+                theme: "\(extraCity)，自由探索",
+                stops: extraDayStops(city: extraCity, index: index)
+            )
+        }
         let trip = DomainTrip(
             id: "trip-\(title)",
             title: title,
@@ -156,10 +190,7 @@ public struct ProductV1PlanningEngine: Codable, Equatable, Sendable {
             endDate: request.endDate,
             styleTags: request.styleTags,
             status: .confirmed,
-            days: [
-                .init(id: "day-0", index: 0, date: request.startDate, city: destinations[0], theme: "抵达与入住", stops: day0Stops),
-                .init(id: "day-1", index: 1, date: request.endDate, city: city, theme: "\(city)，慢走经典", stops: day1Stops)
-            ]
+            days: generatedDays
         )
         let guideCards = trip.days.flatMap(\.stops).map { stop in
             GuideCard(
@@ -181,6 +212,55 @@ public struct ProductV1PlanningEngine: Codable, Equatable, Sendable {
             watchItems: watchItems,
             tripNowProjection: trip.tripNowProjection(albumThemeColorToken: .kansaiEarlySummerCover)
         )
+    }
+
+    private func dateString(from startDate: String, addingDays offset: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: startDate),
+              let shifted = formatter.calendar.date(byAdding: .day, value: offset, to: date) else {
+            return startDate
+        }
+        return formatter.string(from: shifted)
+    }
+
+    private func extraDayStops(city: String, index: Int) -> [DomainStop] {
+        [
+            DomainStop(
+                id: "walk-\(city)-\(index)",
+                order: 0,
+                kind: .attraction,
+                plannedStart: "10:00",
+                plannedDurationMin: 120,
+                budgetCents: 3_000,
+                place: .init(
+                    id: "walk-\(city)-\(index)",
+                    name: "\(city) · 城市漫步",
+                    category: "attraction",
+                    lat: 0,
+                    lng: 0,
+                    sourceRefs: [.init(provider: "local", externalID: "walk-\(index)")]
+                )
+            ),
+            DomainStop(
+                id: "meal-\(city)-\(index)",
+                order: 1,
+                kind: .restaurant,
+                plannedStart: "12:30",
+                plannedDurationMin: 60,
+                budgetCents: 8_000,
+                place: .init(
+                    id: "meal-\(city)-\(index)",
+                    name: "\(city) · 当地餐食",
+                    category: "restaurant",
+                    lat: 0,
+                    lng: 0,
+                    sourceRefs: [.init(provider: "local", externalID: "meal-\(index)")]
+                )
+            )
+        ]
     }
 }
 
@@ -326,11 +406,15 @@ public final class ProductStore {
     }
 
     /// Engine-driven 生成行程 (#25): runs the deep-research workflow through the
-    /// on-device model, then persists. Falls back to the deterministic skeleton.
+    /// on-device model, then persists. Per #101 a parse failure is NOT persisted —
+    /// the store is left untouched and the current projection is returned.
     @discardableResult
     public func generate(from request: PlanningRequest, using engine: any LLMEngine, mode: PlanningMode = .deep) async -> TripNowTrip {
-        let output = await DeepResearchPlanner().plan(request: request, engine: engine, mode: mode)
-        return ingest(output)
+        let outcome = await DeepResearchPlanner().plan(request: request, engine: engine, mode: mode)
+        if case .success(let output) = outcome {
+            return ingest(output)
+        }
+        return currentProjection
     }
 
     @discardableResult
@@ -344,6 +428,10 @@ public final class ProductStore {
     public func watchItems() -> [DomainWatchItem] {
         guard let id = currentTripID else { return [] }
         return (try? repository.watchItems(tripID: id)) ?? []
+    }
+
+    public func watchItems(forTripID id: String) -> [DomainWatchItem] {
+        (try? repository.watchItems(tripID: id)) ?? []
     }
 
     public func selectTrip(id: String) {
@@ -369,14 +457,17 @@ public final class ProductStore {
         refresh()
     }
 
-    public func homeContent(fallback: HomeContent, limit: Int = 3) -> HomeContent {
-        guard !trips.isEmpty else { return fallback }
-        let upcomingTrip = trips.first!
-        let upcomingWatchItems = (try? repository.watchItems(tripID: upcomingTrip.id)) ?? []
+    public func homeContent(fallback: HomeContent, limit: Int = 3, now: Date = Date()) -> HomeContent {
+        // #99: 即将出发 is derived only from real upcoming trips. No mock fallback —
+        // when none qualifies, `upcoming` is nil and the section is hidden.
+        let upcoming = upcomingTrip(now: now).map { trip in
+            let watchItems = (try? repository.watchItems(tripID: trip.id)) ?? []
+            return upcomingCard(for: trip, watchItems: watchItems, fallback: fallback.upcoming)
+        }
         return HomeContent(
             dateWeatherText: fallback.dateWeatherText,
             greeting: fallback.greeting,
-            upcoming: upcomingCard(for: upcomingTrip, watchItems: upcomingWatchItems, fallback: fallback.upcoming),
+            upcoming: upcoming,
             tripCountText: "全部 \(trips.count)",
             trips: tripSummaries(limit: limit)
         )
@@ -395,6 +486,77 @@ public final class ProductStore {
         try? repository.tripNowProjection(id: id, albumThemeColorToken: albumToken)
     }
 
+    // MARK: #97 / #99 — real-data derivation for the home bars
+
+    private static let tripDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    /// #99 — the nearest trip that has not started yet (startDate strictly after
+    /// `now`). Nil when no real upcoming trip exists.
+    public func upcomingTrip(now: Date = Date()) -> DomainTrip? {
+        trips
+            .filter { trip in
+                guard let start = Self.tripDateFormatter.date(from: trip.startDate) else { return false }
+                return start > now
+            }
+            .min { lhs, rhs in
+                Self.tripDateFormatter.date(from: lhs.startDate) ?? .distantFuture
+                    < Self.tripDateFormatter.date(from: rhs.startDate) ?? .distantFuture
+            }
+    }
+
+    /// #97 — 旅行中 events built only from real trips whose date window contains
+    /// `now` (or that are explicitly `.inProgress`). Empty when none — the bar is
+    /// hidden and never falls back to a bundled mock.
+    public func inProgressEvents(now: Date = Date()) -> [InProgressEvent] {
+        trips.compactMap { trip in
+            guard isTripInProgress(trip, now: now) else { return nil }
+            let total = max(trip.days.count, 1)
+            let dayIndex = currentDayIndex(for: trip, now: now)
+            let nextStop = trip.days.first(where: { $0.index == dayIndex })?.stops.first?.place.name
+                ?? trip.days.first?.stops.first?.place.name
+                ?? "进行中"
+            let progress = Double(min(dayIndex + 1, total)) / Double(total)
+            return InProgressEvent(
+                kind: .trip,
+                tag: "行程中",
+                title: "\(trip.title) · 第 \(dayIndex + 1) 天",
+                subtitle: "下一站 \(nextStop)",
+                progress: progress
+            )
+        }
+    }
+
+    private func isTripInProgress(_ trip: DomainTrip, now: Date) -> Bool {
+        if trip.status == .inProgress { return true }
+        guard let start = Self.tripDateFormatter.date(from: trip.startDate),
+              let end = Self.tripDateFormatter.date(from: trip.endDate) else { return false }
+        // endDate is inclusive: a trip ending today is still 旅行中 today.
+        let endInclusive = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: startOfDay(end)) ?? end
+        return now >= start && now < endInclusive
+    }
+
+    private func currentDayIndex(for trip: DomainTrip, now: Date) -> Int {
+        let todayString = Self.tripDateFormatter.string(from: now)
+        if let index = trip.days.firstIndex(where: { $0.date == todayString }) {
+            return trip.days[index].index
+        }
+        // Today before the trip starts → day 0; today after → last day.
+        if let start = Self.tripDateFormatter.date(from: trip.startDate), now < start {
+            return 0
+        }
+        return max(0, trip.days.count - 1)
+    }
+
+    private func startOfDay(_ date: Date) -> Date {
+        Calendar(identifier: .gregorian).startOfDay(for: date)
+    }
+
     private func tripSummary(for trip: DomainTrip) -> HomeTripSummary {
         HomeTripSummary(
             id: trip.id,
@@ -407,17 +569,15 @@ public final class ProductStore {
         )
     }
 
-    private func upcomingCard(for trip: DomainTrip, watchItems: [DomainWatchItem], fallback: HomeUpcomingTripCard) -> HomeUpcomingTripCard {
-        let watchTitle = watchItems.first?.title ?? fallback.watchTitle
-        let watchSubtitle = watchItems.first?.currentPriceCents.map { "当前 ¥\($0 / 100)" } ?? fallback.watchSubtitle
-        return HomeUpcomingTripCard(
+    private func upcomingCard(for trip: DomainTrip, watchItems: [DomainWatchItem], fallback: HomeUpcomingTripCard?) -> HomeUpcomingTripCard {
+        HomeUpcomingTripCard(
             title: trip.title,
             subtitle: trip.subtitle,
-            badgeTitle: fallback.badgeTitle,
+            badgeTitle: fallback?.badgeTitle ?? "即将出发",
             countdownNumber: "\(max(trip.days.count, 1))",
             countdownUnit: "天",
-            watchTitle: watchTitle,
-            watchSubtitle: watchSubtitle,
+            watchTitle: watchItems.first?.title ?? "暂无盯盘",
+            watchSubtitle: watchItems.first?.currentPriceCents.map { "当前 ¥\($0 / 100)" } ?? "—",
             themeColorToken: albumToken
         )
     }
@@ -435,6 +595,49 @@ public final class ProductStore {
 }
 
 
+/// Output-side token budgets for the planning path (#100). The deep-research
+/// workflow must return complete multi-day album JSON, so its output ceiling is
+/// lifted ~10x over the engine default; quick assist and other turns keep the
+/// default and are not enlarged.
+public enum PlanningTokenBudget {
+    /// The runtime's default output ceiling (MNNLLMEngine max_new_tokens default).
+    public static let baseOutputLimit = 1_024
+    /// Planning path output ceiling: ~10x the default, so album JSON / multi-day
+    /// plans aren't truncated mid-stream and fall back to template data (#101).
+    public static let deepOutputLimit = baseOutputLimit * 10
+}
+
+/// Why a planning turn did not yield a model-driven album (#101). The planner
+/// never silently substitutes the deterministic template trip for a failed parse;
+/// it surfaces one of these reasons so the conversation can show a retry state.
+public enum PlanningParseFailureReason: String, Equatable, Sendable {
+    /// No ```json album block in the model output at all.
+    case noAlbumFence
+    /// A ```json marker opened but the fence never closed.
+    case incompleteFence
+    /// A closed fence wrapped JSON that could not decode.
+    case truncatedJSON
+    /// The album decoded but lacks the fields needed for a real plan (e.g. no days).
+    case incompleteAlbum
+
+    public var displayMessage: String {
+        switch self {
+        case .noAlbumFence: "模型未返回结构化规划专辑。"
+        case .incompleteFence: "模型返回的规划专辑格式不完整。"
+        case .truncatedJSON: "模型输出被截断，规划专辑解析失败。"
+        case .incompleteAlbum: "模型返回的规划专辑缺少必要内容。"
+        }
+    }
+}
+
+/// The outcome of a planning turn (#101). Only `.success` carries an output to
+/// persist; `.parseFailure` keeps the model's raw text for the conversation and
+/// forbids saving a fixed-template album as the result.
+public enum PlanningOutcome: Equatable, Sendable {
+    case success(ProductV1PlanningOutput)
+    case parseFailure(rawResearch: String, reason: PlanningParseFailureReason)
+}
+
 /// 生成行程 deep-research planner (#25, ADR-0004). Swift owns the control flow:
 /// it builds the deterministic itinerary skeleton, runs the guide-collect workflow
 /// through the engine (model at nodes), and folds the model's research back into
@@ -448,11 +651,9 @@ public struct DeepResearchPlanner: Sendable {
         engine: any LLMEngine,
         mode: PlanningMode = .deep,
         onToken: (@Sendable (String) -> Void)? = nil
-    ) async -> ProductV1PlanningOutput {
-        let base = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request)
-
+    ) async -> PlanningOutcome {
         let paceSemantic = "节奏强度 \(request.styleTags.pacePercent)%（越接近100%越偏特种兵，越接近0%越偏休闲慢游）"
-        let summary = "为 \(request.destinations.joined(separator: "、")) 规划，主题：\(request.styleTags.themes.joined(separator: "/"))；\(paceSemantic)；偏好：\(request.freeText)"
+        let summary = "为 \(request.destinations.joined(separator: "、")) 规划 \(request.tripDayCount) 天行程，主题：\(request.styleTags.themes.joined(separator: "/"))；\(paceSemantic)；偏好：\(request.freeText)"
         let research: String
         switch mode {
         case .deep:
@@ -469,7 +670,11 @@ public struct DeepResearchPlanner: Sendable {
 
             var responses: [String] = []
             for (index, step) in steps.enumerated() {
-                let prompt = Prompt(system: "\(skill.systemPromptTemplate)\nstep=\(step)\ninput=\(summary)", estimatedTokens: 64)
+                let prompt = Prompt(
+                    system: "\(skill.systemPromptTemplate)\nstep=\(step)\ninput=\(summary)",
+                    estimatedTokens: 64,
+                    maxOutputTokens: PlanningTokenBudget.deepOutputLimit
+                )
                 let isLast = index == steps.count - 1
                 let response = await engine.generate(prompt, mode: thinkMode, tools: tools, onToken: isLast ? onToken : nil)
                 responses.append(response.text)
@@ -478,30 +683,35 @@ public struct DeepResearchPlanner: Sendable {
         case .quick:
             // One non-thinking pass over the deterministic skeleton.
             research = await engine.generate(
-                Prompt(system: "快速规划要点：\(summary)", estimatedTokens: 48),
+                Prompt(system: "快速规划要点：\(summary)", estimatedTokens: 48, maxOutputTokens: PlanningTokenBudget.deepOutputLimit),
                 mode: .nonThinking, tools: [], onToken: onToken
             ).text
         }
 
-        guard !research.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let first = base.guideCards.first else {
-            return base
+        return Self.outcome(from: research, request: request)
+    }
+
+    /// Classifies the model's research text into a success (model-driven album)
+    /// or an explicit parse failure. Never returns a fixed-template fallback (#101).
+    static func outcome(from research: String, request: PlanningRequest) -> PlanningOutcome {
+        let album = AssistantReplyParser.parse(research).album
+        if let album, !album.trip.days.isEmpty, !album.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .success(album.planningOutput(request: request))
+        }
+        if album != nil {
+            return .parseFailure(rawResearch: research, reason: .incompleteAlbum)
         }
 
-        var refined = base.guideCards
-        refined[0] = GuideCard(
-            id: first.id, placeID: first.placeID, tips: research,
-            bestTime: first.bestTime, mustTry: first.mustTry,
-            trustScore: first.trustScore, isVerified: first.isVerified,
-            styleMatch: first.styleMatch, source: first.source
-        )
-
-        return ProductV1PlanningOutput(
-            trip: base.trip,
-            guideCards: refined,
-            watchItems: base.watchItems,
-            tripNowProjection: base.tripNowProjection
-        )
+        let hasMarker = research.contains("```json")
+        // A closed fence leaves at least three "```"-delimited segments.
+        let hasClosedFence = research.components(separatedBy: "```").count >= 3
+        if hasMarker, hasClosedFence {
+            return .parseFailure(rawResearch: research, reason: .truncatedJSON)
+        }
+        if hasMarker {
+            return .parseFailure(rawResearch: research, reason: .incompleteFence)
+        }
+        return .parseFailure(rawResearch: research, reason: .noAlbumFence)
     }
 }
 
@@ -719,6 +929,52 @@ public struct CreatePlanningForm: Equatable, Sendable {
         pacePercent = Int((clamped * 100).rounded())
     }
 
+    /// #98 — the day count is derived from the date range, not a stepper.
+    public var tripDayCount: Int {
+        Self.dayCount(from: startDate, to: endDate)
+    }
+
+    /// #98 — sets the departure/return date range. The return date is never allowed
+    /// to fall before the departure date; an inverted range collapses to a single
+    /// day. The day count is then re-derived from the range.
+    public mutating func setDateRange(start: String, end: String) {
+        let normalized = Self.normalizedRange(start: start, end: end)
+        startDate = normalized.start
+        endDate = normalized.end
+    }
+
+    private static func normalizedRange(start: String, end: String) -> (start: String, end: String) {
+        let startDate = Self.date(from: start)
+        let endDate = Self.date(from: end)
+        guard let startDate, let endDate else {
+            // Unparseable input: keep what was given but never invert.
+            return (start, end)
+        }
+        if endDate < startDate {
+            return (start, start)
+        }
+        return (start, end)
+    }
+
+    static func dayCount(from start: String, to end: String) -> Int {
+        guard let startDate = date(from: start),
+              let endDate = date(from: end) else { return 1 }
+        let days = Calendar(identifier: .gregorian).dateComponents([.day], from: startDate, to: endDate).day ?? 0
+        return max(1, days + 1)
+    }
+
+    private static let tripDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static func date(from string: String) -> Date? {
+        tripDateFormatter.date(from: string)
+    }
+
     public var originRouteText: String {
         origin == Self.currentLocationName ? "\(origin)（当前定位）" : origin
     }
@@ -804,6 +1060,7 @@ public struct CreatePlanningForm: Equatable, Sendable {
             freeText: freeText,
             startDate: startDate,
             endDate: endDate,
+            tripDayCount: tripDayCount,
             memorySnapshot: ""
         )
     }

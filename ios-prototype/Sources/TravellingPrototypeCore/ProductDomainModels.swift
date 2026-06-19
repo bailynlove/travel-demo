@@ -84,6 +84,7 @@ public struct PlanningRequest: Codable, Equatable, Sendable {
     public let freeText: String
     public let startDate: String
     public let endDate: String
+    public let tripDayCount: Int
     public let memorySnapshot: String
 
     public init(
@@ -94,6 +95,7 @@ public struct PlanningRequest: Codable, Equatable, Sendable {
         freeText: String,
         startDate: String,
         endDate: String,
+        tripDayCount: Int = 2,
         memorySnapshot: String
     ) {
         self.origin = origin
@@ -103,7 +105,33 @@ public struct PlanningRequest: Codable, Equatable, Sendable {
         self.freeText = freeText
         self.startDate = startDate
         self.endDate = endDate
+        self.tripDayCount = max(1, tripDayCount)
         self.memorySnapshot = memorySnapshot
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case origin
+        case destinations
+        case waypoints
+        case styleTags
+        case freeText
+        case startDate
+        case endDate
+        case tripDayCount
+        case memorySnapshot
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        origin = try container.decode(String.self, forKey: .origin)
+        destinations = try container.decode([String].self, forKey: .destinations)
+        waypoints = try container.decode([String].self, forKey: .waypoints)
+        styleTags = try container.decode(StyleTags.self, forKey: .styleTags)
+        freeText = try container.decode(String.self, forKey: .freeText)
+        startDate = try container.decode(String.self, forKey: .startDate)
+        endDate = try container.decode(String.self, forKey: .endDate)
+        tripDayCount = max(1, try container.decodeIfPresent(Int.self, forKey: .tripDayCount) ?? 2)
+        memorySnapshot = try container.decode(String.self, forKey: .memorySnapshot)
     }
 }
 
