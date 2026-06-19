@@ -225,6 +225,7 @@ struct PrototypeRoot: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, CGFloat(shellState.floatingDockPresentation.bottomInset))
                 .allowsHitTesting(!isConversationPresented && shellState.floatingChromePresentation == .foregroundChromeVisible)
+                .allowsHitTesting(!isConversationPresented && shellState.floatingChromePresentation == .foregroundChromeVisible)
                 .zIndex(shellState.floatingChromePresentation == .foregroundChromeVisible ? 30 : 1)
 
             if isConversationPresented, let conversation = conversationStore.currentSession {

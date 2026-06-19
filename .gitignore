@@ -1,3 +1,6 @@
 # Trash
 .DS_Store
 .gstack/
+
+# cache
+ios-prototype/TravellingPrototype.xcodeproj/project.xcworkspace/xcuserdata/bailynlove.xcuserdatad/UserInterfaceState.xcuserstate
