@@ -18,6 +18,19 @@ final class ProductSwiftDataTests: XCTestCase {
         return ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request).trip
     }
 
+    private func request(destinations: [String], startDate: String) -> PlanningRequest {
+        PlanningRequest(
+            origin: "上海",
+            destinations: destinations,
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["历史古迹"], companions: "情侣", budget: "舒适"),
+            freeText: "",
+            startDate: startDate,
+            endDate: startDate,
+            memorySnapshot: ""
+        )
+    }
+
     func testRepositorySavesAndLoadsTripRoundTrip() throws {
         let repo = try SwiftDataTripRepository(inMemory: true)
         let trip = sampleTrip()
@@ -55,6 +68,56 @@ final class ProductSwiftDataTests: XCTestCase {
         XCTAssertEqual(store.currentProjection.title, "大阪 · 京都")
         XCTAssertEqual(store.trips.count, 1)
         XCTAssertEqual(store.watchItems().map(\.kind), [.flight, .lodging, .ticket])
+    }
+
+    func testGeneratedTripProvidesWatchItemContractForWatchTaskBreakdown() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        _ = store.generate(from: ProductStore.defaultRequest)
+        let items = store.watchItems()
+
+        XCTAssertEqual(items.map(\.kind), [.flight, .lodging, .ticket])
+        XCTAssertTrue(items.allSatisfy { !$0.title.isEmpty })
+        XCTAssertTrue(items.allSatisfy { !$0.providerRef.provider.isEmpty && !$0.providerRef.externalID.isEmpty })
+        XCTAssertTrue(items.allSatisfy(\.isActive))
+        XCTAssertTrue(items.allSatisfy { $0.targetPriceCents != nil || $0.currentPriceCents != nil })
+    }
+
+    func testProductStoreHomeContentShowsGeneratedTrips() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        _ = store.generate(from: ProductStore.defaultRequest)
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home)
+
+        XCTAssertEqual(home.trips.first?.title, "大阪 · 京都")
+        XCTAssertEqual(home.tripCountText, "全部 1")
+    }
+
+    func testDeletingAHomeTripBackfillsFromRemainingTrips() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-24"))
+        _ = store.generate(from: request(destinations: ["苏州"], startDate: "2026-06-25"))
+        _ = store.generate(from: request(destinations: ["南京"], startDate: "2026-06-26"))
+        let firstVisibleID = store.homeContent(fallback: ProductDataStore.bundled.home, limit: 2).trips[0].id
+
+        store.deleteTrip(id: firstVisibleID)
+        let home = store.homeContent(fallback: ProductDataStore.bundled.home, limit: 2)
+
+        XCTAssertEqual(home.trips.map(\.title), ["苏州", "南京"])
+        XCTAssertEqual(home.tripCountText, "全部 2")
+    }
+
+    func testProductStoreDeletesMultipleTripsForTripLibrarySelection() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        _ = store.generate(from: request(destinations: ["杭州"], startDate: "2026-06-24"))
+        _ = store.generate(from: request(destinations: ["苏州"], startDate: "2026-06-25"))
+        _ = store.generate(from: request(destinations: ["南京"], startDate: "2026-06-26"))
+        let idsToDelete = Set(store.trips.prefix(2).map(\.id))
+
+        store.deleteTrips(ids: idsToDelete)
+
+        XCTAssertEqual(store.trips.map(\.title), ["南京"])
+        XCTAssertEqual(store.homeContent(fallback: ProductDataStore.bundled.home).tripCountText, "全部 1")
     }
 
     func testRepositoryAppendsPricePointsAndUpdatesCurrentPrice() throws {

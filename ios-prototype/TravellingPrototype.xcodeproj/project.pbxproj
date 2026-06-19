@@ -427,7 +427,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
-				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.TravellingPrototype;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cbr.TravellingPrototype;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -443,7 +443,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 8FW747QAQD;
 				ENABLE_PREVIEWS = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -469,7 +469,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
-				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.TravellingPrototype;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cbr.TravellingPrototype;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;

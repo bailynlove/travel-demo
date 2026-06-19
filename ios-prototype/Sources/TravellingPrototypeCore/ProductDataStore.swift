@@ -420,6 +420,16 @@ public final class SwiftDataTripRepository {
         return try decoder.decode(DomainTrip.self, from: row.payload)
     }
 
+    public func deleteTrip(id: String) throws {
+        if let trip = try fetchTrip(id: id) {
+            context.delete(trip)
+        }
+        for watch in try watchRows(tripID: id) {
+            context.delete(watch)
+        }
+        try context.save()
+    }
+
     public func allTrips() throws -> [DomainTrip] {
         let rows = try context.fetch(FetchDescriptor<SDTrip>(sortBy: [SortDescriptor(\.startDate)]))
         return try rows.map { try decoder.decode(DomainTrip.self, from: $0.payload) }
@@ -468,7 +478,7 @@ public final class SwiftDataTripRepository {
     }
 
     public func watchItems(tripID: String) throws -> [DomainWatchItem] {
-        let rows = try context.fetch(FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.tripID == tripID }))
+        let rows = try watchRows(tripID: tripID)
         return try rows.sorted { $0.id < $1.id }.map { row in
             var item = try decoder.decode(DomainWatchItem.self, from: row.payload)
             item.currentPriceCents = row.currentPriceCents
@@ -477,6 +487,10 @@ public final class SwiftDataTripRepository {
                 .map { PricePoint(id: $0.id, watchItemID: $0.watchItemID, timestamp: $0.timestamp, priceCents: $0.priceCents, source: $0.source) }
             return item
         }
+    }
+
+    private func watchRows(tripID: String) throws -> [SDWatchItem] {
+        try context.fetch(FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.tripID == tripID }))
     }
 
     private func fetchWatch(id: String) throws -> SDWatchItem? {

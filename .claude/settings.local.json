@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(browse)",
+      "Bash(xcodebuild -project TravellingPrototype.xcodeproj -scheme TravellingPrototype -destination 'platform=iOS Simulator,name=iPhone 16' build)",
+      "Bash(xcodebuild -project TravellingPrototype.xcodeproj -scheme TravellingPrototype -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build)",
+      "Bash(swift test *)",
+      "Bash(xcodebuild -project TravellingPrototype.xcodeproj -scheme TravellingPrototype -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' build)",
+      "Bash(xcrun simctl *)",
+      "Bash(sips -g pixelWidth -g pixelHeight /tmp/tp_home.png)",
+      "Bash(osascript *)",
+      "WebFetch(domain:hermes-agent.nousresearch.com)",
+      "Bash(gh auth *)",
+      "Bash(gh label *)",
+      "Bash(gh issue *)"
+    ]
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "arxiv"
+  ]
+}

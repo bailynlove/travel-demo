@@ -175,7 +175,7 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(presentation.topChromePadding(safeAreaTop: 59), 71)
         XCTAssertEqual(presentation.sessionSwitcherPresentation, .sidebar)
         XCTAssertEqual(presentation.sessionSwitcherCoverage, .fullConversationPage)
-        XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 195)
+        XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 234)
     }
 
     func testConversationPageLetsKeyboardMoveTheComposerWhenPresented() {
@@ -190,6 +190,15 @@ final class InteractionShellTests: XCTestCase {
 
         XCTAssertEqual(presentation.keyboardDismissTargets, [.messageListBackground, .pageBackground])
         XCTAssertFalse(presentation.dismissKeyboardBeforeRunningControlActions)
+        XCTAssertEqual(presentation.emptySpaceTapPolicy, .dismissKeyboardAndConsume)
+    }
+
+    func testConversationComposerRemainsFocusableWhileAssistantGenerates() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertEqual(presentation.composerBusyFocusPolicy, .focusableWhileGenerating)
+        XCTAssertTrue(presentation.composerAllowsFocus(isBusy: true))
+        XCTAssertTrue(presentation.composerAllowsFocus(isBusy: false))
     }
 
     func testTripNowOverflowMenuUsesGlassMenuWithShareAndAlbumActions() {
@@ -256,6 +265,44 @@ final class InteractionShellTests: XCTestCase {
 
         XCTAssertFalse(state.isMeSidebarOpen)
         XCTAssertEqual(state.activeView, .watch)
+    }
+
+    func testTripLibraryOpensFromHomeAllOrMeSidebar() {
+        var state = InteractionShellState()
+
+        state.openTripLibraryFromHome()
+
+        XCTAssertTrue(state.isTripLibraryPresented)
+        XCTAssertFalse(state.isMeSidebarOpen)
+
+        state.closeTripLibrary()
+        state.openMeSidebar()
+        state.openTripLibraryFromMeSidebar()
+
+        XCTAssertTrue(state.isTripLibraryPresented)
+        XCTAssertFalse(state.isMeSidebarOpen)
+    }
+
+    func testTripLibrarySelectionSupportsBulkDeletionCandidates() {
+        var selection = TripLibrarySelectionState()
+
+        selection.enterSelectionMode()
+        selection.toggleTrip(id: "trip-a")
+        selection.toggleTrip(id: "trip-b")
+
+        XCTAssertEqual(selection.selectedTripIDs, ["trip-a", "trip-b"])
+        XCTAssertTrue(selection.canDeleteSelection)
+
+        selection.toggleTrip(id: "trip-a")
+
+        XCTAssertEqual(selection.selectedTripIDs, ["trip-b"])
+
+        let ids = selection.consumeSelectedTripIDsForDeletion()
+
+        XCTAssertEqual(ids, ["trip-b"])
+        XCTAssertFalse(selection.isSelectionMode)
+        XCTAssertTrue(selection.selectedTripIDs.isEmpty)
+        XCTAssertFalse(selection.canDeleteSelection)
     }
 
     func testAlbumAndPlaceDetailOverlayStackKeepsTripContext() {

@@ -100,6 +100,31 @@ struct PrototypeRoot: View {
 
     private var currentTrip: TripNowTrip { productStore.currentProjection }
     private var activeAlbumTrip: TripNowTrip { presentedAlbumTrip ?? currentTrip }
+    private var homeContent: HomeContent { productStore.homeContent(fallback: productData.home) }
+
+    private func openTripAlbum(id: String) {
+        if let trip = productStore.projection(forTripID: id) {
+            productStore.selectTrip(id: id)
+            presentedAlbumTrip = trip
+            shellState.openTripAlbumFromHome()
+        }
+    }
+
+    private func deleteTrip(id: String) {
+        productStore.deleteTrip(id: id)
+        if shellState.isTripAlbumPresented {
+            presentedAlbumTrip = nil
+        }
+    }
+
+    private func deleteTrips(ids: Set<String>) {
+        let deletesCurrentTrip = productStore.currentTripID.map { ids.contains($0) } ?? false
+        productStore.deleteTrips(ids: ids)
+        if deletesCurrentTrip {
+            presentedAlbumTrip = nil
+            _ = shellState.closeTripAlbum()
+        }
+    }
 
     @MainActor
     private static func makeProductStore() -> ProductStore {
@@ -118,11 +143,17 @@ struct PrototypeRoot: View {
             ZStack {
                 switch shellState.activeView {
                 case .home:
-                    HomeScreen(route: .constant(.home), content: productData.home) {
+                    HomeScreen(route: .constant(.home), content: homeContent) {
                         shellState.openMeSidebar()
                     } onOpenAlbum: {
                         presentedAlbumTrip = currentTrip
                         shellState.openTripAlbumFromHome()
+                    } onOpenTrip: { id in
+                        openTripAlbum(id: id)
+                    } onOpenAllTrips: {
+                        shellState.openTripLibraryFromHome()
+                    } onDeleteTrip: { id in
+                        deleteTrip(id: id)
                     }
                         .transition(.opacity)
                 case .watch:
@@ -168,9 +199,23 @@ struct PrototypeRoot: View {
                 .zIndex(12)
             }
 
+            if shellState.isTripLibraryPresented {
+                TripLibraryOverlay(
+                    trips: productStore.tripSummaries(),
+                    onClose: { shellState.closeTripLibrary() },
+                    onOpenTrip: { id in openTripAlbum(id: id) },
+                    onDeleteTrip: { id in deleteTrip(id: id) },
+                    onDeleteTrips: { ids in deleteTrips(ids: ids) }
+                )
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .zIndex(17)
+            }
+
             if shellState.isMeSidebarOpen {
                 MeSidebarOverlay {
                     shellState.closeMeSidebar()
+                } onOpenTripLibrary: {
+                    shellState.openTripLibraryFromMeSidebar()
                 }
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .zIndex(18)
@@ -179,6 +224,7 @@ struct PrototypeRoot: View {
             FloatingGlassLayer(shellState: $shellState, tripNowExpansionNamespace: tripNowExpansionNamespace, engine: engine, onGenerate: { generateTripViaChat() })
                 .padding(.horizontal, 16)
                 .padding(.bottom, CGFloat(shellState.floatingDockPresentation.bottomInset))
+                .allowsHitTesting(!isConversationPresented && shellState.floatingChromePresentation == .foregroundChromeVisible)
                 .zIndex(shellState.floatingChromePresentation == .foregroundChromeVisible ? 30 : 1)
 
             if isConversationPresented, let conversation = conversationStore.currentSession {
@@ -1179,6 +1225,7 @@ struct SourceCard: View {
 
 struct MeSidebarOverlay: View {
     let onClose: () -> Void
+    let onOpenTripLibrary: () -> Void
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -1214,7 +1261,10 @@ struct MeSidebarOverlay: View {
                 .padding(.bottom, 22)
 
                 SidebarGroup(title: "旅行") {
-                    SidebarRow(icon: "suitcase", label: "我的旅行", value: "全部 8")
+                    Button(action: onOpenTripLibrary) {
+                        SidebarRow(icon: "suitcase", label: "我的旅行", value: "全部")
+                    }
+                    .buttonStyle(.plain)
                     SidebarRow(icon: "bookmark", label: "收藏地点", value: "26")
                     SidebarRow(icon: "photo.on.rectangle", label: "旅行专辑", value: "4")
                 }
@@ -1708,6 +1758,9 @@ struct HomeScreen: View {
     let content: HomeContent
     var onOpenMe: () -> Void = {}
     var onOpenAlbum: () -> Void = {}
+    var onOpenTrip: (String) -> Void = { _ in }
+    var onOpenAllTrips: () -> Void = {}
+    var onDeleteTrip: (String) -> Void = { _ in }
 
     var body: some View {
         PrototypeShell {
@@ -1791,24 +1844,37 @@ struct HomeScreen: View {
                     HStack {
                         SectionLabel("我的旅行")
                         Spacer()
-                        Text(content.tripCountText)
+                        Button(action: onOpenAllTrips) {
+                            HStack(spacing: 4) {
+                                Text(content.tripCountText)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(DS.brandDeep)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     VStack(spacing: 12) {
                         ForEach(content.trips) { trip in
-                            Button(action: onOpenAlbum) {
-                                TripRow(
-                                    title: trip.title,
-                                    subtitle: trip.subtitle,
-                                    note: trip.note,
-                                    badge: trip.badge,
-                                    tone: stopToneColor(trip.tone),
-                                    badgeColor: stopToneColor(trip.badgeTone)
-                                )
+                            SwipeDeleteRow {
+                                Button {
+                                    onOpenTrip(trip.id)
+                                } label: {
+                                    TripRow(
+                                        title: trip.title,
+                                        subtitle: trip.subtitle,
+                                        note: trip.note,
+                                        badge: trip.badge,
+                                        tone: stopToneColor(trip.tone),
+                                        badgeColor: stopToneColor(trip.badgeTone)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            } onDelete: {
+                                onDeleteTrip(trip.id)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -1816,6 +1882,183 @@ struct HomeScreen: View {
                 .padding(.bottom, CGFloat(InteractionPrototypeContent.floatingLayerClearance))
             }
         }
+    }
+}
+
+struct TripLibraryOverlay: View {
+    let trips: [HomeTripSummary]
+    let onClose: () -> Void
+    let onOpenTrip: (String) -> Void
+    let onDeleteTrip: (String) -> Void
+    let onDeleteTrips: (Set<String>) -> Void
+    @State private var selection = TripLibrarySelectionState()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button(action: onClose) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(DS.ink2)
+                        .frame(width: 38, height: 38)
+                        .background(DS.card)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(DS.hairline))
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("我的旅行")
+                        .font(DS.serif(25))
+                        .foregroundStyle(DS.ink)
+                    Text("全部 \(trips.count)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DS.ink3)
+                }
+                Spacer()
+                if selection.isSelectionMode {
+                    Button {
+                        let ids = selection.consumeSelectedTripIDsForDeletion()
+                        guard !ids.isEmpty else { return }
+                        onDeleteTrips(ids)
+                    } label: {
+                        Text("删除")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(selection.canDeleteSelection ? .red : DS.ink3)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!selection.canDeleteSelection)
+                    Button("取消") {
+                        selection.exitSelectionMode()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.ink2)
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        selection.enterSelectionMode()
+                    } label: {
+                        Image(systemName: "checklist")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(DS.ink2)
+                            .frame(width: 38, height: 38)
+                            .background(DS.card)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(DS.hairline))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    if trips.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "suitcase")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(DS.ink3)
+                            Text("还没有旅行")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(DS.ink2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 96)
+                    } else {
+                        ForEach(trips) { trip in
+                            SwipeDeleteRow {
+                                Button {
+                                    if selection.isSelectionMode {
+                                        selection.toggleTrip(id: trip.id)
+                                    } else {
+                                        onOpenTrip(trip.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        if selection.isSelectionMode {
+                                            Image(systemName: selection.selectedTripIDs.contains(trip.id) ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 21, weight: .semibold))
+                                                .foregroundStyle(selection.selectedTripIDs.contains(trip.id) ? DS.brandDeep : DS.ink3)
+                                        }
+                                        TripRow(
+                                            title: trip.title,
+                                            subtitle: trip.subtitle,
+                                            note: trip.note,
+                                            badge: trip.badge,
+                                            tone: stopToneColor(trip.tone),
+                                            badgeColor: stopToneColor(trip.badgeTone)
+                                        )
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            } onDelete: {
+                                onDeleteTrip(trip.id)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, CGFloat(InteractionPrototypeContent.floatingLayerClearance))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.paper)
+    }
+}
+
+struct SwipeDeleteRow<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    let onDelete: () -> Void
+    @State private var dragOffset: CGFloat = 0
+
+    private let revealWidth: CGFloat = 78
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Button(role: .destructive) {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                    dragOffset = 0
+                }
+                onDelete()
+            } label: {
+                VStack(spacing: 5) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("删除")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: revealWidth)
+                .frame(maxHeight: .infinity)
+            }
+            .buttonStyle(.plain)
+            .background(Color.red.opacity(0.88))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            content()
+                .offset(x: dragOffset)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            let translation = value.translation.width
+                            if translation < 0 {
+                                dragOffset = max(-revealWidth, translation)
+                            } else if dragOffset < 0 {
+                                dragOffset = min(0, -revealWidth + translation)
+                            }
+                        }
+                        .onEnded { value in
+                            let shouldReveal = value.translation.width < -32 || value.predictedEndTranslation.width < -72
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                                dragOffset = shouldReveal ? -revealWidth : 0
+                            }
+                        }
+                )
+        }
+        .clipped()
     }
 }
 
@@ -1875,7 +2118,8 @@ struct CreateScreen: View {
     var onOpenChat: () -> Void = {}
 
     @State private var loadingThemes = false
-    @State private var themesLoaded = false
+    @State private var themeRefreshState = CreateThemeOptionsRefreshState()
+    @State private var activeLocationPicker: CreateLocationPickerMode?
 
     private static let transportIcons = ["飞机": "airplane", "轨道": "tram", "水路": "sailboat", "公路": "car", "推荐": "sparkles"]
     private static let stayIcons = ["酒店": "bed.double", "民宿": "house", "推荐": "sparkles"]
@@ -1897,7 +2141,9 @@ struct CreateScreen: View {
                         .accessibilityLabel("打开对话")
                     }
                     .padding(.top, 4)
-                    RouteCard()
+                    RouteCard(form: form) { mode in
+                        activeLocationPicker = mode
+                    }
                     modeToggle
                     VStack(alignment: .leading, spacing: 14) {
                         sectionHeader("节奏", "\(form.pacePercent)%")
@@ -1955,7 +2201,14 @@ struct CreateScreen: View {
             }
             .background(DS.paper2)
         }
-        .task { await loadThemes() }
+        .task(id: form.destinationRouteText) { await loadThemes() }
+        .sheet(item: $activeLocationPicker) { mode in
+            LocationPickerSheet(form: $form, mode: mode) {
+                activeLocationPicker = nil
+            }
+            .presentationDetents([.fraction(CGFloat(form.locationPickerPresentation(for: mode).sheetHeightFraction))])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private func sectionHeader(_ title: String, _ trailing: String) -> some View {
@@ -2024,8 +2277,7 @@ struct CreateScreen: View {
     }
 
     private func loadThemes() async {
-        guard !themesLoaded else { return }
-        themesLoaded = true
+        guard themeRefreshState.beginLoadingIfNeeded(for: form) else { return }
         loadingThemes = true
         let themes = await ThemeOptionGenerator().themes(
             for: form.planningRequest(),
@@ -2033,23 +2285,221 @@ struct CreateScreen: View {
             stay: form.selectedStay,
             engine: engine
         )
+        guard !Task.isCancelled else { return }
         form.setThemeOptions(themes)
         loadingThemes = false
     }
 }
 
 struct RouteCard: View {
+    let form: CreatePlanningForm
+    let onSelect: (CreateLocationPickerMode) -> Void
+
     var body: some View {
         VStack(spacing: 0) {
-            RouteLine(icon: "location.north", color: DS.brand, label: "出发地", value: "上海（当前定位）", trailing: "target")
+            Button {
+                onSelect(.origin)
+            } label: {
+                RouteLine(icon: "location.north", color: DS.brand, label: "出发地", value: form.originRouteText, trailing: "target")
+            }
+            .buttonStyle(.plain)
             Divider().background(DS.hairline).padding(.leading, 36)
-            RouteLine(icon: "mappin", color: DS.terra, label: "目的地", value: "大阪 · 京都 · 奈良", trailing: "plus")
+            Button {
+                onSelect(.destination)
+            } label: {
+                RouteLine(icon: "mappin", color: DS.terra, label: "目的地", value: form.destinationRouteText, trailing: "plus")
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(DS.card)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.hairline))
+    }
+}
+
+struct LocationPickerSheet: View {
+    @Binding var form: CreatePlanningForm
+    let mode: CreateLocationPickerMode
+    let onClose: () -> Void
+    @State private var scope: CreateLocationScope = .domestic
+    @State private var searchText = ""
+
+    private var presentation: CreateLocationPickerPresentation {
+        form.locationPickerPresentation(for: mode)
+    }
+
+    private var content: CreateLocationPickerContent {
+        form.locationPickerContent(for: mode, scope: scope)
+    }
+
+    private var searchResults: [String] {
+        form.searchLocationNames(searchText, scope: scope)
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private let cityGrid = [GridItem(.flexible()), GridItem(.flexible())]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(DS.ink3)
+                        TextField("搜索城市", text: $searchText)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(DS.ink)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(DS.card)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+
+                    LocationScopeToggle(selection: $scope)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    if isSearching {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("搜索结果")
+                            if searchResults.isEmpty {
+                                Text("没有找到匹配城市")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(DS.ink3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 8)
+                            } else {
+                                LazyVGrid(columns: cityGrid, spacing: 10) {
+                                    ForEach(searchResults, id: \.self) { city in
+                                        LocationCityButton(title: city) {
+                                            form.selectLocation(city, for: mode)
+                                            onClose()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if presentation.showsCurrentLocation, let current = form.currentLocationCandidate(for: mode) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionLabel("当前位置")
+                                LocationCityButton(title: current, subtitle: "使用当前定位") {
+                                    form.selectCurrentLocation(for: mode)
+                                    onClose()
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("热门位置")
+                            LazyVGrid(columns: cityGrid, spacing: 10) {
+                                ForEach(content.hotLocations, id: \.self) { city in
+                                    LocationCityButton(title: city) {
+                                        form.selectLocation(city, for: mode)
+                                        onClose()
+                                    }
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel("按拼音选择")
+                            VStack(spacing: 12) {
+                                ForEach(content.pinyinGroups) { group in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(group.letter)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(DS.brandDeep)
+                                        LazyVGrid(columns: cityGrid, spacing: 10) {
+                                            ForEach(group.cities, id: \.self) { city in
+                                                LocationCityButton(title: city) {
+                                                    form.selectLocation(city, for: mode)
+                                                    onClose()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(22)
+            }
+            .background(DS.paper2)
+            .navigationTitle(presentation.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", action: onClose)
+                }
+            }
+        }
+    }
+}
+
+struct LocationScopeToggle: View {
+    @Binding var selection: CreateLocationScope
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(CreateLocationScope.allCases) { scope in
+                Button {
+                    selection = scope
+                } label: {
+                    Text(scope.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selection == scope ? .white : DS.ink2)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(selection == scope ? DS.brand : Color.clear)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(DS.card)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(DS.hairline))
+    }
+}
+
+struct LocationCityButton: View {
+    let title: String
+    var subtitle: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(DS.ink3)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, subtitle == nil ? 13 : 11)
+            .background(DS.card)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -3227,7 +3677,6 @@ struct ConversationPage: View {
                         .submitLabel(.send)
                         .onSubmit(send)
                         .focused($isComposerFocused)
-                        .disabled(session.isBusy)
                     Button(action: send) {
                         Image(systemName: session.isBusy ? "ellipsis" : "arrow.up")
                             .font(.system(size: 18, weight: .bold))

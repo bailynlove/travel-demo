@@ -177,6 +177,14 @@ public enum ConversationKeyboardDismissTarget: String, Codable, Equatable, Senda
     case pageBackground
 }
 
+public enum ConversationEmptySpaceTapPolicy: String, Codable, Equatable, Sendable {
+    case dismissKeyboardAndConsume
+}
+
+public enum ConversationComposerBusyFocusPolicy: String, Codable, Equatable, Sendable {
+    case focusableWhileGenerating
+}
+
 public enum ConversationSessionSwitcherPresentation: String, Codable, Equatable, Sendable {
     case sidebar
 }
@@ -191,6 +199,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
     public let minimumDynamicIslandSafeAreaTopInset: Int
     public let keyboardDismissTargets: [ConversationKeyboardDismissTarget]
     public let dismissKeyboardBeforeRunningControlActions: Bool
+    public let emptySpaceTapPolicy: ConversationEmptySpaceTapPolicy
+    public let composerBusyFocusPolicy: ConversationComposerBusyFocusPolicy
     public let sessionSwitcherPresentation: ConversationSessionSwitcherPresentation
     public let sessionSwitcherCoverage: ConversationSessionSwitcherCoverage
 
@@ -200,6 +210,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         minimumDynamicIslandSafeAreaTopInset: Int,
         keyboardDismissTargets: [ConversationKeyboardDismissTarget] = [.messageListBackground, .pageBackground],
         dismissKeyboardBeforeRunningControlActions: Bool = false,
+        emptySpaceTapPolicy: ConversationEmptySpaceTapPolicy = .dismissKeyboardAndConsume,
+        composerBusyFocusPolicy: ConversationComposerBusyFocusPolicy = .focusableWhileGenerating,
         sessionSwitcherPresentation: ConversationSessionSwitcherPresentation = .sidebar,
         sessionSwitcherCoverage: ConversationSessionSwitcherCoverage = .fullConversationPage
     ) {
@@ -208,6 +220,8 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         self.minimumDynamicIslandSafeAreaTopInset = minimumDynamicIslandSafeAreaTopInset
         self.keyboardDismissTargets = keyboardDismissTargets
         self.dismissKeyboardBeforeRunningControlActions = dismissKeyboardBeforeRunningControlActions
+        self.emptySpaceTapPolicy = emptySpaceTapPolicy
+        self.composerBusyFocusPolicy = composerBusyFocusPolicy
         self.sessionSwitcherPresentation = sessionSwitcherPresentation
         self.sessionSwitcherCoverage = sessionSwitcherCoverage
     }
@@ -220,8 +234,15 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         isAssistantPresented ? .respectedByAssistant : .ignoredByShell
     }
 
+    public func composerAllowsFocus(isBusy: Bool) -> Bool {
+        switch composerBusyFocusPolicy {
+        case .focusableWhileGenerating:
+            return true
+        }
+    }
+
     public func sessionSwitcherWidth(containerWidth: Int) -> Int {
-        max(180, containerWidth / 2)
+        max(180, containerWidth * 3 / 5)
     }
 
     public static let fullScreenAssistant = ConversationPagePresentation(
@@ -271,6 +292,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var selectedTripDayIndex: Int
     public var isMeSidebarOpen: Bool
     public var isTripAlbumPresented: Bool
+    public var isTripLibraryPresented: Bool
     public var selectedPlaceStopID: String?
     public var pendingOverlayDestination: OverlayFollowUpDestination?
     public var tripAlbumReturnDestination: TripAlbumReturnDestination
@@ -283,6 +305,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         selectedTripDayIndex: Int = TripNowMock.kansai.todayIndex,
         isMeSidebarOpen: Bool = false,
         isTripAlbumPresented: Bool = false,
+        isTripLibraryPresented: Bool = false,
         selectedPlaceStopID: String? = nil,
         pendingOverlayDestination: OverlayFollowUpDestination? = nil,
         tripAlbumReturnDestination: TripAlbumReturnDestination = .primarySurface,
@@ -294,6 +317,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.selectedTripDayIndex = selectedTripDayIndex
         self.isMeSidebarOpen = isMeSidebarOpen
         self.isTripAlbumPresented = isTripAlbumPresented
+        self.isTripLibraryPresented = isTripLibraryPresented
         self.selectedPlaceStopID = selectedPlaceStopID
         self.pendingOverlayDestination = pendingOverlayDestination
         self.tripAlbumReturnDestination = tripAlbumReturnDestination
@@ -393,6 +417,23 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
 
     public mutating func closeMeSidebar() {
         isMeSidebarOpen = false
+    }
+
+    public mutating func openTripLibraryFromHome() {
+        isMeSidebarOpen = false
+        isTripNowPresented = false
+        isTripAlbumPresented = false
+        selectedPlaceStopID = nil
+        isTripLibraryPresented = true
+    }
+
+    public mutating func openTripLibraryFromMeSidebar() {
+        closeMeSidebar()
+        openTripLibraryFromHome()
+    }
+
+    public mutating func closeTripLibrary() {
+        isTripLibraryPresented = false
     }
 
     public mutating func completeMeSidebarDrag(fromLeftEdge: Bool, translationX: Double, sidebarWidth: Double) {
@@ -496,6 +537,44 @@ public enum SidebarGestureAttachment: String, Codable, Equatable, Sendable {
 public enum FloatingGlassHitPolicy {
     public static let decorativeChromeAllowsHitTesting = false
     public static let sidebarGestureAttachment: SidebarGestureAttachment = .simultaneous
+}
+
+public struct TripLibrarySelectionState: Codable, Equatable, Sendable {
+    public private(set) var isSelectionMode: Bool
+    public private(set) var selectedTripIDs: Set<String>
+
+    public init(isSelectionMode: Bool = false, selectedTripIDs: Set<String> = []) {
+        self.isSelectionMode = isSelectionMode
+        self.selectedTripIDs = selectedTripIDs
+    }
+
+    public var canDeleteSelection: Bool {
+        isSelectionMode && !selectedTripIDs.isEmpty
+    }
+
+    public mutating func enterSelectionMode() {
+        isSelectionMode = true
+    }
+
+    public mutating func exitSelectionMode() {
+        isSelectionMode = false
+        selectedTripIDs.removeAll()
+    }
+
+    public mutating func toggleTrip(id: String) {
+        guard isSelectionMode else { return }
+        if selectedTripIDs.contains(id) {
+            selectedTripIDs.remove(id)
+        } else {
+            selectedTripIDs.insert(id)
+        }
+    }
+
+    public mutating func consumeSelectedTripIDsForDeletion() -> Set<String> {
+        let ids = selectedTripIDs
+        exitSelectionMode()
+        return ids
+    }
 }
 
 public struct TripNowTransitLeg: Codable, Equatable, Sendable {
