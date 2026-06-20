@@ -173,7 +173,52 @@ function resultItems(results) {
   if (Array.isArray(results?.data?.results)) return results.data.results;
   if (Array.isArray(results?.data?.items)) return results.data.items;
   if (Array.isArray(results?.data?.list)) return results.data.list;
+  const contentItems = contentTextItems(results);
+  if (contentItems.length > 0) return contentItems;
   return [];
+}
+
+function contentTextItems(results) {
+  const content = Array.isArray(results?.content)
+    ? results.content
+    : Array.isArray(results?.result?.content)
+      ? results.result.content
+      : [];
+  return content.flatMap((item, index) => {
+    const text = optionalString(item?.text ?? item?.content);
+    if (!text) return [];
+    const embedded = parseEmbeddedJSON(text);
+    if (embedded) {
+      const nested = resultItems(embedded);
+      if (nested.length > 0) return nested;
+    }
+    const [titleLine, ...rest] = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return [{
+      id: `flyai-text-${index + 1}`,
+      title: titleLine ?? `FlyAI 搜索结果 ${index + 1}`,
+      snippet: rest.join('\n') || titleLine || '',
+      source: 'flyai',
+      provider: 'flyai'
+    }];
+  });
+}
+
+function parseEmbeddedJSON(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const objectStart = text.indexOf('{');
+    const objectEnd = text.lastIndexOf('}');
+    if (objectStart >= 0 && objectEnd > objectStart) {
+      try { return JSON.parse(text.slice(objectStart, objectEnd + 1)); } catch {}
+    }
+    const arrayStart = text.indexOf('[');
+    const arrayEnd = text.lastIndexOf(']');
+    if (arrayStart >= 0 && arrayEnd > arrayStart) {
+      try { return JSON.parse(text.slice(arrayStart, arrayEnd + 1)); } catch {}
+    }
+    return undefined;
+  }
 }
 
 function provenanceFor(item, index) {

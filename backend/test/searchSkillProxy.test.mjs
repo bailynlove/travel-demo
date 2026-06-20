@@ -184,6 +184,59 @@ test('normalizes real FlyAI response envelopes with optional commerce fields and
   }]);
 });
 
+test('normalizes FlyAI MCP text content into search results', async () => {
+  const res = await handleSearchSkillRequest({
+    provider: async () => ({
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: '西湖慢游攻略\n清晨从断桥走到苏堤，人少，适合休闲节奏。'
+          }
+        ]
+      }
+    })
+  }, {
+    query: '杭州 西湖 慢游 攻略',
+    destination: '杭州',
+    category: 'guide'
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.results, [{
+    id: 'flyai-text-1',
+    title: '西湖慢游攻略',
+    snippet: '清晨从断桥走到苏堤，人少，适合休闲节奏。',
+    source: 'flyai',
+    rawProvenance: {
+      provider: 'flyai',
+      externalID: 'flyai-text-1'
+    }
+  }]);
+});
+
+test('normalizes FlyAI text content that embeds a JSON result envelope', async () => {
+  const res = await handleSearchSkillRequest({
+    provider: async () => ({
+      content: [
+        {
+          type: 'text',
+          text: '{"items":[{"itemId":"west-lake","name":"西湖","summary":"杭州经典湖区","provider":"fliggy"}]}'
+        }
+      ]
+    })
+  }, {
+    query: '西湖',
+    destination: '杭州',
+    category: 'poi'
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.results[0].id, 'west-lake');
+  assert.equal(res.body.results[0].title, '西湖');
+  assert.equal(res.body.results[0].source, 'fliggy');
+});
+
 test('surfaces provider timeout and rate limit as distinct structured errors', async () => {
   const timeout = new Error('request timed out');
   timeout.code = 'ETIMEDOUT';
