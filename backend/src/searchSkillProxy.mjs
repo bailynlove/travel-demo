@@ -177,6 +177,8 @@ function resultItems(results) {
   if (Array.isArray(results?.data?.items)) return results.data.items;
   if (Array.isArray(results?.data?.itemList)) return results.data.itemList;
   if (Array.isArray(results?.data?.list)) return results.data.list;
+  const dataText = optionalString(results?.data);
+  if (dataText) return textItems([dataText]);
   const contentItems = contentTextItems(results);
   if (contentItems.length > 0) return contentItems;
   return [];
@@ -202,8 +204,12 @@ function contentTextItems(results) {
     : Array.isArray(results?.result?.content)
       ? results.result.content
       : [];
-  return content.flatMap((item, index) => {
-    const text = optionalString(item?.text ?? item?.content);
+  return textItems(content.map((item) => item?.text ?? item?.content));
+}
+
+function textItems(textValues) {
+  return textValues.flatMap((value, index) => {
+    const text = optionalString(value);
     if (!text) return [];
     const embedded = parseEmbeddedJSON(text);
     if (embedded) {

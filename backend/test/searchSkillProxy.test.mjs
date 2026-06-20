@@ -294,6 +294,30 @@ test('normalizes FlyAI MCP text content into search results', async () => {
   }]);
 });
 
+test('normalizes FlyAI ai-search data text into a search result', async () => {
+  const res = await handleSearchSkillRequest({
+    provider: async () => ({
+      data: '## 杭州精选景点推荐\n\n**[西湖风景名胜区](https://a.feizhu.com/1UNeJJ)**\n- 亮点：世界文化遗产，免费游览'
+    })
+  }, {
+    query: '杭州 西湖 慢游 攻略',
+    destination: '杭州',
+    category: 'guide'
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.results, [{
+    id: 'flyai-text-1',
+    title: '## 杭州精选景点推荐',
+    snippet: '**[西湖风景名胜区](https://a.feizhu.com/1UNeJJ)**\n- 亮点：世界文化遗产，免费游览',
+    source: 'flyai',
+    rawProvenance: {
+      provider: 'flyai',
+      externalID: 'flyai-text-1'
+    }
+  }]);
+});
+
 test('normalizes FlyAI text content that embeds a JSON result envelope', async () => {
   const res = await handleSearchSkillRequest({
     provider: async () => ({
