@@ -301,8 +301,10 @@ final class ProductWatchPlanTests: XCTestCase {
         var store = ProductV1DomainStore(watchItems: projectedPlan.items, trips: [trip])
         [
             PricePoint(id: "flight-p1", watchItemID: flight.id, timestamp: "2026-06-17T00:00:00Z", priceCents: 46_000, source: "flyai", collectionMethod: .history),
-            PricePoint(id: "flight-p2", watchItemID: flight.id, timestamp: "2026-06-18T00:00:00Z", priceCents: 45_200, source: "flyai", collectionMethod: .scheduled),
-            PricePoint(id: "flight-p3", watchItemID: flight.id, timestamp: "2026-06-19T08:00:00Z", priceCents: 43_800, source: "flyai", collectionMethod: .manualRefresh)
+            PricePoint(id: "flight-p2", watchItemID: flight.id, timestamp: "2026-06-17T06:00:00Z", priceCents: 45_800, source: "flyai", collectionMethod: .scheduled),
+            PricePoint(id: "flight-p3", watchItemID: flight.id, timestamp: "2026-06-17T12:00:00Z", priceCents: 45_600, source: "flyai", collectionMethod: .scheduled),
+            PricePoint(id: "flight-p4", watchItemID: flight.id, timestamp: "2026-06-17T18:00:00Z", priceCents: 45_200, source: "flyai", collectionMethod: .scheduled),
+            PricePoint(id: "flight-p5", watchItemID: flight.id, timestamp: "2026-06-18T00:00:00Z", priceCents: 43_800, source: "flyai", collectionMethod: .manualRefresh)
         ].forEach { store.appendPricePoint($0) }
         store.upsertPriceDataAvailability(.init(watchItemID: flight.id, state: .hasHistoricalSeries, reason: nil))
         _ = PredictionRefreshService(engine: DefaultForecastEngine()).refresh(
@@ -338,13 +340,16 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertTrue(detail.summarySubtitle.contains("1 项处于建议行动时段"))
         XCTAssertEqual(flightItem.price, "¥438")
         XCTAssertEqual(flightItem.delta, "↓ ¥14")
-        XCTAssertEqual(flightItem.trend, [460.0, 452.0, 438.0])
+        XCTAssertEqual(flightItem.trend, [460.0, 458.0, 456.0, 452.0, 438.0])
         XCTAssertEqual(flightItem.trendPoints.map(\.timestamp), [
             "2026-06-17T00:00:00Z",
-            "2026-06-18T00:00:00Z",
-            "2026-06-19T08:00:00Z"
+            "2026-06-17T06:00:00Z",
+            "2026-06-17T12:00:00Z",
+            "2026-06-17T18:00:00Z",
+            "2026-06-18T00:00:00Z"
         ])
-        XCTAssertEqual(flightItem.trendPoints.map(\.price), [460.0, 452.0, 438.0])
+        XCTAssertEqual(flightItem.trendPoints.map(\.price), [460.0, 458.0, 456.0, 452.0, 438.0])
+        assertMaximumTrendGap(flightItem.trendPoints, seconds: 6 * 60 * 60)
         XCTAssertEqual(flightItem.collectionMethod, .manualRefresh)
         XCTAssertTrue(flightItem.predictionText?.contains("建议") == true)
         XCTAssertEqual(ticketItem.reservation?.saleStatusText, "待开售")
@@ -527,5 +532,19 @@ final class ProductWatchPlanTests: XCTestCase {
             memorySnapshot: ""
         )
         return ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request)
+    }
+
+    private func assertMaximumTrendGap(
+        _ points: [WatchTrendPoint],
+        seconds expectedMaximumSeconds: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let parser = ISO8601DateFormatter()
+        let dates = points.compactMap { parser.date(from: $0.timestamp) }
+        XCTAssertEqual(dates.count, points.count, "Trend timestamps should be ISO8601", file: file, line: line)
+        for pair in zip(dates, dates.dropFirst()) {
+            XCTAssertLessThanOrEqual(pair.1.timeIntervalSince(pair.0), expectedMaximumSeconds, file: file, line: line)
+        }
     }
 }

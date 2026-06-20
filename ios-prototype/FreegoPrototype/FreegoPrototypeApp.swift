@@ -3271,9 +3271,19 @@ struct WatchRuntimeState {
             for item in plan.items {
                 switch item.kind {
                 case .flight:
-                    appendPrices([46_000, 45_200, 43_800], item: item, source: "flyai", into: &store)
+                    appendPrices(
+                        [46_500, 46_200, 45_900, 45_600, 45_200, 44_900, 44_500, 44_100, 43_800, 43_800, 43_800, 43_800],
+                        item: item,
+                        source: "flyai",
+                        into: &store
+                    )
                 case .lodging:
-                    appendPrices([186_000, 181_000, 179_000], item: item, source: "meituan", into: &store)
+                    appendPrices(
+                        [179_000, 180_000, 181_000, 181_500, 182_000, 183_000, 184_000, 185_000, 186_000, 185_500, 184_500, 184_000],
+                        item: item,
+                        source: "meituan",
+                        into: &store
+                    )
                 case .ticket:
                     store.appendAvailabilityPoint(.init(
                         id: "\(item.id)-availability-seed",
@@ -3290,7 +3300,7 @@ struct WatchRuntimeState {
                         collectionMethod: .scheduled
                     ))
                     if let price = item.currentPriceCents {
-                        appendPrices([price], item: item, source: "flyai", into: &store)
+                        appendPrices(Array(repeating: price, count: seedCadenceTimestamps.count), item: item, source: "flyai", into: &store)
                     }
                 default:
                     appendPrices([item.currentPriceCents ?? 50_000], item: item, source: item.providerRef.provider, into: &store)
@@ -3300,12 +3310,27 @@ struct WatchRuntimeState {
         }
     }
 
+    private static let seedCadenceTimestamps = [
+        "2026-06-17T16:00:00Z",
+        "2026-06-17T22:00:00Z",
+        "2026-06-18T04:00:00Z",
+        "2026-06-18T10:00:00Z",
+        "2026-06-18T16:00:00Z",
+        "2026-06-18T22:00:00Z",
+        "2026-06-19T04:00:00Z",
+        "2026-06-19T10:00:00Z",
+        "2026-06-19T16:00:00Z",
+        "2026-06-19T22:00:00Z",
+        "2026-06-20T04:00:00Z",
+        "2026-06-20T10:00:00Z"
+    ]
+
     private static func appendPrices(_ cents: [Int], item: DomainWatchItem, source: String, into store: inout ProductV1DomainStore) {
         for (index, value) in cents.enumerated() {
             store.appendPricePoint(.init(
                 id: "\(item.id)-seed-\(index)",
                 watchItemID: item.id,
-                timestamp: "2026-06-\(17 + index)T08:00:00Z",
+                timestamp: seedCadenceTimestamps[index % seedCadenceTimestamps.count],
                 priceCents: value,
                 source: source,
                 collectionMethod: index == 0 ? .history : .scheduled,
@@ -3381,7 +3406,7 @@ struct WatchScreen: View {
             }
         }
         .sheet(item: $selectedItem) { item in
-            WatchItemDetailSheet(item: item) {
+            WatchItemDetailSheet(item: item, frequencyTier: runtime.selectedPlan?.frequencyTier ?? .every6h) {
                 let result = runtime.refreshItem(id: item.id)
                 if result != nil {
                     statusText = "刚刚更新 \(item.title)"
@@ -3561,6 +3586,9 @@ struct WatchScreen: View {
         if arguments.contains("--freego-open-watch-ticket-detail") {
             selectedItem = runtime.selectedContent?.items.first { $0.kind == .ticket }
         }
+        if arguments.contains("--freego-open-watch-flight-detail") {
+            selectedItem = runtime.selectedContent?.items.first { $0.kind == .flight }
+        }
 #endif
     }
 }
@@ -3657,6 +3685,7 @@ struct WatchMonitorCard: View {
 
 struct WatchItemDetailSheet: View {
     let item: WatchContentItem
+    let frequencyTier: WatchFrequencyTier
     var onRefresh: () -> ManualPriceRefreshResult? = { nil }
     @Environment(\.dismiss) private var dismiss
     @State private var status = "当前展示最近一次同步数据"
@@ -3688,6 +3717,14 @@ struct WatchItemDetailSheet: View {
                     .background(DS.card)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.hairline))
+
+                HStack {
+                    Label("\(frequencyTier.displayText)同步", systemImage: "clock")
+                    Spacer()
+                    Text("\(max(item.trendPoints.count, item.trend.count)) 条价格点")
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(DS.ink3)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
