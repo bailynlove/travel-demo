@@ -7,6 +7,7 @@ import { runSchedulerTick } from './scheduler.mjs';
 import { handleSyncRequest } from './syncApi.mjs';
 import { createFlyAIQuoteFetcher } from './flyaiAdapter.mjs';
 import { refreshNow } from './refreshNow.mjs';
+import { createConfiguredSearchProvider, handleSearchSkillRequest } from './searchSkillProxy.mjs';
 
 /**
  * Composition root for the thin no-LLM backend (ADR-0002). Wires the proxy
@@ -17,6 +18,9 @@ export function createServer({
   watchItems = defaultWatchItems(),
   keys = defaultProviderKeys(),
   fetchQuote = defaultFetchQuote(),
+  searchEnv = process.env,
+  runFlyAI,
+  searchProvider = createConfiguredSearchProvider({ env: searchEnv, runFlyAI }),
   sender = async (payload) => console.log('[APNs]', JSON.stringify(payload.aps.alert)),
   clock = () => new Date().toISOString()
 } = {}) {
@@ -58,6 +62,10 @@ export function createServer({
           watchItemIDs: body.watchItemIDs
         });
         return json(res, 200, result);
+      }
+      if (req.method === 'POST' && url.pathname === '/search') {
+        const out = await handleSearchSkillRequest({ provider: searchProvider }, await readJSON(req));
+        return json(res, out.status, out.body);
       }
       json(res, 404, { error: 'not found' });
     } catch (err) {
@@ -160,8 +168,9 @@ function demoFetchQuote() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT ?? 8787);
+  const host = process.env.HOST ?? '0.0.0.0';
   const intervalMs = Number(process.env.TICK_MS ?? 0);
   const { server, tick } = createServer();
-  server.listen(port, () => console.log(`Freego backend on :${port} (GET /sync, POST /tick, GET /health)`));
+  server.listen(port, host, () => console.log(`Freego backend on ${host}:${port} (GET /sync, POST /tick, POST /watch/refresh-now, POST /search, GET /health)`));
   if (intervalMs > 0) setInterval(() => tick().catch((e) => console.error('tick error', e)), intervalMs);
 }

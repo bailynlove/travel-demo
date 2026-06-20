@@ -292,10 +292,16 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var selectedTripDayIndex: Int
     public var isMeSidebarOpen: Bool
     public var isTripAlbumPresented: Bool
+    public var isTripLibraryPresented: Bool
     public var selectedPlaceStopID: String?
     public var pendingOverlayDestination: OverlayFollowUpDestination?
     public var tripAlbumReturnDestination: TripAlbumReturnDestination
     public var tripAlbumPresentationLayer: TripAlbumPresentationLayer
+    /// #97 — events backing the 旅行中 bar. Defaults to the design reference for
+    /// the prototype shell; the real app overrides this with events derived from
+    /// saved trips (`ProductStore.inProgressEvents`), and hides the bar when empty
+    /// instead of falling back to bundled mock data.
+    public var inProgressEvents: [InProgressEvent]
 
     public init(
         activeView: InteractionPrimaryView = .home,
@@ -304,10 +310,12 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         selectedTripDayIndex: Int = TripNowMock.kansai.todayIndex,
         isMeSidebarOpen: Bool = false,
         isTripAlbumPresented: Bool = false,
+        isTripLibraryPresented: Bool = false,
         selectedPlaceStopID: String? = nil,
         pendingOverlayDestination: OverlayFollowUpDestination? = nil,
         tripAlbumReturnDestination: TripAlbumReturnDestination = .primarySurface,
-        tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface
+        tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface,
+        inProgressEvents: [InProgressEvent] = InProgressEvents.designReference
     ) {
         self.activeView = activeView
         self.inProgressIndex = inProgressIndex
@@ -315,10 +323,12 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.selectedTripDayIndex = selectedTripDayIndex
         self.isMeSidebarOpen = isMeSidebarOpen
         self.isTripAlbumPresented = isTripAlbumPresented
+        self.isTripLibraryPresented = isTripLibraryPresented
         self.selectedPlaceStopID = selectedPlaceStopID
         self.pendingOverlayDestination = pendingOverlayDestination
         self.tripAlbumReturnDestination = tripAlbumReturnDestination
         self.tripAlbumPresentationLayer = tripAlbumPresentationLayer
+        self.inProgressEvents = inProgressEvents
     }
 
     public var dockMode: InteractionDockMode {
@@ -358,13 +368,20 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     }
 
     public var currentInProgressEvent: InProgressEvent {
-        let events = InProgressEvents.designReference
-        let index = min(max(inProgressIndex, 0), events.count - 1)
-        return events[index]
+        guard !inProgressEvents.isEmpty else {
+            return InProgressEvent(kind: .trip, tag: "", title: "", subtitle: "", progress: 0)
+        }
+        let index = min(max(inProgressIndex, 0), inProgressEvents.count - 1)
+        return inProgressEvents[index]
     }
 
+    /// #97 — true when there is at least one real in-progress event to show. The
+    /// bar is hidden (not rendered) when this is false.
+    public var hasInProgressEvent: Bool { !inProgressEvents.isEmpty }
+
     public mutating func showNextInProgressEvent() {
-        let maxIndex = InProgressEvents.designReference.count - 1
+        let maxIndex = inProgressEvents.count - 1
+        guard maxIndex >= 0 else { return }
         inProgressIndex = min(inProgressIndex + 1, maxIndex)
     }
 
@@ -416,9 +433,38 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isMeSidebarOpen = false
     }
 
+    public mutating func openTripLibraryFromHome() {
+        isMeSidebarOpen = false
+        isTripNowPresented = false
+        isTripAlbumPresented = false
+        selectedPlaceStopID = nil
+        isTripLibraryPresented = true
+    }
+
+    public mutating func openTripLibraryFromMeSidebar() {
+        closeMeSidebar()
+        openTripLibraryFromHome()
+    }
+
+    public mutating func closeTripLibrary() {
+        isTripLibraryPresented = false
+    }
+
+    public var canOpenMeSidebarFromEdgeDrag: Bool {
+        let isPrimarySurface =
+            !isTripNowPresented &&
+            !isTripAlbumPresented &&
+            !isTripLibraryPresented &&
+            selectedPlaceStopID == nil &&
+            pendingOverlayDestination == nil
+        return isPrimarySurface && (activeView == .home || activeView == .watch)
+    }
+
     public mutating func completeMeSidebarDrag(fromLeftEdge: Bool, translationX: Double, sidebarWidth: Double) {
-        guard fromLeftEdge else { return }
-        isMeSidebarOpen = translationX > sidebarWidth * 0.4
+        guard fromLeftEdge, canOpenMeSidebarFromEdgeDrag else { return }
+        if translationX > sidebarWidth * 0.4 {
+            isMeSidebarOpen = true
+        }
     }
 
     public mutating func openTripAlbum() {
@@ -521,6 +567,93 @@ public enum FloatingGlassHitPolicy {
     public static let sidebarEdgeActivationWidth = 18
 }
 
+public enum SwipeDeleteRowDragResult: String, Codable, Equatable, Sendable {
+    case revealDelete
+    case close
+}
+
+public struct SwipeDeleteRowIntent: Codable, Equatable, Sendable {
+    public static let revealWidth: Double = 78
+    public private(set) var offsetX: Double
+    private var suppressNextTap: Bool
+
+    public init(offsetX: Double = 0, suppressNextTap: Bool = false) {
+        self.offsetX = offsetX
+        self.suppressNextTap = suppressNextTap
+    }
+
+    public mutating func updateDrag(translationX: Double) {
+        if translationX < 0 {
+            offsetX = max(-Self.revealWidth, translationX)
+        } else if offsetX < 0 {
+            offsetX = min(0, -Self.revealWidth + translationX)
+        }
+    }
+
+    public mutating func completeDrag(translationX: Double, predictedEndTranslationX: Double) -> SwipeDeleteRowDragResult {
+        let wasHorizontalSwipe = abs(translationX) >= 12 || abs(predictedEndTranslationX) >= 24
+        suppressNextTap = wasHorizontalSwipe
+        let shouldReveal = translationX < -32 || predictedEndTranslationX < -72
+        offsetX = shouldReveal ? -Self.revealWidth : 0
+        return shouldReveal ? .revealDelete : .close
+    }
+
+    public mutating func consumeTapToOpen() -> Bool {
+        if suppressNextTap {
+            suppressNextTap = false
+            return false
+        }
+        guard offsetX == 0 else {
+            offsetX = 0
+            return false
+        }
+        return true
+    }
+
+    public mutating func reset() {
+        offsetX = 0
+        suppressNextTap = false
+    }
+}
+
+public struct TripLibrarySelectionState: Codable, Equatable, Sendable {
+    public private(set) var isSelectionMode: Bool
+    public private(set) var selectedTripIDs: Set<String>
+
+    public init(isSelectionMode: Bool = false, selectedTripIDs: Set<String> = []) {
+        self.isSelectionMode = isSelectionMode
+        self.selectedTripIDs = selectedTripIDs
+    }
+
+    public var canDeleteSelection: Bool {
+        isSelectionMode && !selectedTripIDs.isEmpty
+    }
+
+    public mutating func enterSelectionMode() {
+        isSelectionMode = true
+    }
+
+    public mutating func exitSelectionMode() {
+        isSelectionMode = false
+        selectedTripIDs.removeAll()
+    }
+
+    public mutating func toggleTrip(id: String) {
+        guard isSelectionMode else { return }
+        if selectedTripIDs.contains(id) {
+            selectedTripIDs.remove(id)
+        } else {
+            selectedTripIDs.insert(id)
+        }
+    }
+
+    public mutating func consumeSelectedTripIDsForDeletion() -> Set<String> {
+        let ids = selectedTripIDs
+        exitSelectionMode()
+        return ids
+    }
+}
+
 public struct TripNowTransitLeg: Codable, Equatable, Sendable {
     public let mode: String
     public let distance: String
@@ -567,6 +700,35 @@ public struct TripNowStop: Codable, Equatable, Identifiable, Sendable {
         self.isWatched = isWatched
         self.isVerified = isVerified
         self.incomingLeg = incomingLeg
+    }
+
+    // #102 — explainable degradation: when the model's album JSON omits optional
+    // stop fields (time / duration / meta / flags), fill explainable defaults so
+    // the album still decodes and saves instead of failing or substituting a whole
+    // template trip. Required fields (id / kind / name / tone) must still be present.
+    private enum CodingKeys: String, CodingKey {
+        case id, time, kind, name, duration, tone, meta, isWatched, isVerified, incomingLeg
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func nonEmpty(_ key: CodingKeys, default fallback: String) throws -> String {
+            let value = try c.decodeIfPresent(String.self, forKey: key)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (value?.isEmpty == false) ? value! : fallback
+        }
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            time: try nonEmpty(.time, default: "09:00"),
+            kind: try c.decode(StopKind.self, forKey: .kind),
+            name: try c.decode(String.self, forKey: .name),
+            duration: try nonEmpty(.duration, default: "60m"),
+            tone: (try? c.decode(StopTone.self, forKey: .tone)) ?? .terra,
+            meta: try nonEmpty(.meta, default: "建议错峰"),
+            isWatched: try c.decodeIfPresent(Bool.self, forKey: .isWatched) ?? false,
+            isVerified: try c.decodeIfPresent(Bool.self, forKey: .isVerified) ?? false,
+            incomingLeg: try c.decodeIfPresent(TripNowTransitLeg.self, forKey: .incomingLeg)
+        )
     }
 }
 

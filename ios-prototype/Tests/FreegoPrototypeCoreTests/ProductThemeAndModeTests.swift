@@ -19,6 +19,17 @@ final class ProductThemeAndModeTests: XCTestCase {
         XCTAssertEqual(themes.count, 7, "non-empty fallback set")
     }
 
+    func testThemeGeneratorFiltersModelThemesLongerThanSixCharacters() async {
+        let engine = ScriptedLLMEngine(responses: ["京都雨夜古寺巡礼, 美食探店, 超级适合全家旅行, 夜景, 摄影出片"])
+
+        let themes = await ThemeOptionGenerator().themes(forDestination: "京都", engine: engine)
+
+        XCTAssertEqual(themes.count, 7, "invalid long themes are backfilled")
+        XCTAssertFalse(themes.contains("京都雨夜古寺巡礼"))
+        XCTAssertFalse(themes.contains("超级适合全家旅行"))
+        XCTAssertTrue(themes.allSatisfy { $0.count <= 6 })
+    }
+
     func testThemeGeneratorUsesTripSemanticsAndFiltersWeakOrDuplicateTags() async {
         let engine = ScriptedLLMEngine(responses: ["推荐, 适合旅行, 京都古寺巡礼, 美食探店, 京都古寺巡礼, 鸭川夜散步"])
         let request = PlanningRequest(
@@ -55,6 +66,17 @@ final class ProductThemeAndModeTests: XCTestCase {
     func testPlanningModeMapsToThinkMode() {
         XCTAssertEqual(PlanningMode.deep.thinkMode, .thinking)
         XCTAssertEqual(PlanningMode.quick.thinkMode, .nonThinking)
+    }
+
+    /// #109 — generated plans enter the user-facing assistant through 快速模式 by
+    /// default, while 深度搜索 remains available to code/tests but hidden from UI.
+    func testFastModeIsDefaultAndDeepSearchSwitcherIsHidden() {
+        let presentation = PlanningModePresentation.fastDefault
+
+        XCTAssertEqual(presentation.defaultMode, .quick)
+        XCTAssertEqual(presentation.visibleModes, [.quick])
+        XCTAssertFalse(presentation.showsModeSwitcher)
+        XCTAssertTrue(PlanningMode.allCases.contains(.deep), "deep mode remains available for tests/future code")
     }
 
     func testQuickModeUsesFewerModelCallsThanDeep() async {

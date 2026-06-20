@@ -136,10 +136,15 @@ public enum ProductSkillID: String, Codable, Equatable, Sendable {
 public struct Prompt: Codable, Equatable, Sendable {
     public let system: String
     public let estimatedTokens: Int
+    /// Output-side ceiling the runtime should reserve for this turn (max_new_tokens).
+    /// nil means "use the engine default". The planning path (#100) sets this to an
+    /// enlarged budget so multi-day album JSON isn't truncated mid-stream.
+    public let maxOutputTokens: Int?
 
-    public init(system: String, estimatedTokens: Int) {
+    public init(system: String, estimatedTokens: Int, maxOutputTokens: Int? = nil) {
         self.system = system
         self.estimatedTokens = estimatedTokens
+        self.maxOutputTokens = maxOutputTokens
     }
 }
 

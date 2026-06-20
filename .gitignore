@@ -4,9 +4,10 @@
 *.swp
 
 # Project settings
-ios-prototype/TravellingPrototype.xcodeproj/project.pbxproj
 **/xcuserdata/
 ios-prototype/.swiftpm/xcode/
+ios-prototype/FreegoPrototype.xcodeproj/project.xcworkspace/xcuserdata/
+ios-prototype/FreegoPrototype.xcodeproj/xcuserdata/
 
 # Dependencies
 node_modules/
@@ -15,3 +16,6 @@ backend/node_modules/
 # Local secrets
 .env
 .env.*
+
+# cache
+handoff.md

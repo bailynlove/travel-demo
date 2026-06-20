@@ -76,11 +76,13 @@ extension Bundle {
 public struct HomeContent: Codable, Equatable, Sendable {
     public let dateWeatherText: String
     public let greeting: String
-    public let upcoming: HomeUpcomingTripCard
+    /// #99 — nil when there is no real upcoming trip, so the 即将出发 section is
+    /// hidden instead of falling back to a bundled mock card.
+    public let upcoming: HomeUpcomingTripCard?
     public let tripCountText: String
     public let trips: [HomeTripSummary]
 
-    public init(dateWeatherText: String, greeting: String, upcoming: HomeUpcomingTripCard, tripCountText: String, trips: [HomeTripSummary]) {
+    public init(dateWeatherText: String, greeting: String, upcoming: HomeUpcomingTripCard?, tripCountText: String, trips: [HomeTripSummary]) {
         self.dateWeatherText = dateWeatherText
         self.greeting = greeting
         self.upcoming = upcoming
@@ -481,6 +483,51 @@ public struct JournalStopData: Codable, Equatable, Identifiable, Sendable {
 // faithful projection of the full day/stop graph.
 
 @Model
+public final class SDConversationSession {
+    @Attribute(.unique) public var id: UUID
+    public var mode: String
+    public var updatedAt: Date
+    @Relationship(deleteRule: .cascade)
+    public var messages: [SDConversationMessage]
+
+    public init(id: UUID, mode: String, updatedAt: Date, messages: [SDConversationMessage] = []) {
+        self.id = id
+        self.mode = mode
+        self.updatedAt = updatedAt
+        self.messages = messages
+    }
+}
+
+@Model
+public final class SDConversationMessage {
+    public var id: Int
+    public var role: String
+    public var text: String
+    public var thinkingText: String
+    public var isThinkingCollapsed: Bool
+    public var firstTokenLatencyMilliseconds: Int?
+    public var albumJSON: Data?
+
+    public init(
+        id: Int,
+        role: String,
+        text: String,
+        thinkingText: String,
+        isThinkingCollapsed: Bool,
+        firstTokenLatencyMilliseconds: Int? = nil,
+        albumJSON: Data? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.thinkingText = thinkingText
+        self.isThinkingCollapsed = isThinkingCollapsed
+        self.firstTokenLatencyMilliseconds = firstTokenLatencyMilliseconds
+        self.albumJSON = albumJSON
+    }
+}
+
+@Model
 public final class SDTrip {
     @Attribute(.unique) public var id: String
     public var title: String
@@ -497,6 +544,36 @@ public final class SDTrip {
         self.status = status
         self.startDate = startDate
         self.endDate = endDate
+        self.payload = payload
+    }
+}
+
+@Model
+public final class SDPlace {
+    @Attribute(.unique) public var id: String
+    public var name: String
+    public var category: String
+    public var payload: Data
+
+    public init(id: String, name: String, category: String, payload: Data) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.payload = payload
+    }
+}
+
+@Model
+public final class SDGuideCard {
+    @Attribute(.unique) public var id: String
+    public var placeID: String
+    public var tips: String
+    public var payload: Data
+
+    public init(id: String, placeID: String, tips: String, payload: Data) {
+        self.id = id
+        self.placeID = placeID
+        self.tips = tips
         self.payload = payload
     }
 }
@@ -551,7 +628,16 @@ public final class SwiftDataTripRepository {
 
     public init(inMemory: Bool = false) throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: inMemory)
-        container = try ModelContainer(for: SDTrip.self, SDWatchItem.self, SDPricePoint.self, configurations: config)
+        container = try ModelContainer(
+            for: SDTrip.self,
+            SDPlace.self,
+            SDGuideCard.self,
+            SDWatchItem.self,
+            SDPricePoint.self,
+            SDConversationSession.self,
+            SDConversationMessage.self,
+            configurations: config
+        )
     }
 
     public init(container: ModelContainer) {
@@ -562,6 +648,11 @@ public final class SwiftDataTripRepository {
 
     public func save(_ trip: DomainTrip) throws {
         let payload = try encoder.encode(trip)
+        try upsertTrip(trip, payload: payload)
+        try context.save()
+    }
+
+    private func upsertTrip(_ trip: DomainTrip, payload: Data) throws {
         if let existing = try fetchTrip(id: trip.id) {
             existing.title = trip.title
             existing.subtitle = trip.subtitle
@@ -576,12 +667,21 @@ public final class SwiftDataTripRepository {
                 payload: payload
             ))
         }
-        try context.save()
     }
 
     public func loadTrip(id: String) throws -> DomainTrip? {
         guard let row = try fetchTrip(id: id) else { return nil }
         return try decoder.decode(DomainTrip.self, from: row.payload)
+    }
+
+    public func deleteTrip(id: String) throws {
+        if let trip = try fetchTrip(id: id) {
+            context.delete(trip)
+        }
+        for watch in try watchRows(tripID: id) {
+            context.delete(watch)
+        }
+        try context.save()
     }
 
     public func allTrips() throws -> [DomainTrip] {
@@ -599,12 +699,78 @@ public final class SwiftDataTripRepository {
         return try context.fetch(descriptor).first
     }
 
+    // MARK: Adopted places + guide cards
+
+    public func savePlace(_ place: DomainPlace) throws {
+        let payload = try encoder.encode(place)
+        try upsertPlace(place, payload: payload)
+        try context.save()
+    }
+
+    public func place(id: String) throws -> DomainPlace? {
+        guard let row = try fetchPlace(id: id) else { return nil }
+        return try decoder.decode(DomainPlace.self, from: row.payload)
+    }
+
+    public func allPlaces() throws -> [DomainPlace] {
+        let rows = try context.fetch(FetchDescriptor<SDPlace>(sortBy: [SortDescriptor(\.id)]))
+        return try rows.map { try decoder.decode(DomainPlace.self, from: $0.payload) }
+    }
+
+    public func saveGuideCard(_ card: GuideCard) throws {
+        let payload = try encoder.encode(card)
+        try upsertGuideCard(card, payload: payload)
+        try context.save()
+    }
+
+    public func guideCards(forPlace placeID: String) throws -> [GuideCard] {
+        let rows = try context.fetch(FetchDescriptor<SDGuideCard>(predicate: #Predicate { $0.placeID == placeID }))
+        return try rows.sorted { $0.id < $1.id }.map { try decoder.decode(GuideCard.self, from: $0.payload) }
+    }
+
+    private func upsertPlace(_ place: DomainPlace, payload: Data) throws {
+        if let existing = try fetchPlace(id: place.id) {
+            existing.name = place.name
+            existing.category = place.category
+            existing.payload = payload
+        } else {
+            context.insert(SDPlace(id: place.id, name: place.name, category: place.category, payload: payload))
+        }
+    }
+
+    private func upsertGuideCard(_ card: GuideCard, payload: Data) throws {
+        if let existing = try fetchGuideCard(id: card.id) {
+            existing.placeID = card.placeID
+            existing.tips = card.tips
+            existing.payload = payload
+        } else {
+            context.insert(SDGuideCard(id: card.id, placeID: card.placeID, tips: card.tips, payload: payload))
+        }
+    }
+
+    private func fetchPlace(id: String) throws -> SDPlace? {
+        var descriptor = FetchDescriptor<SDPlace>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    private func fetchGuideCard(id: String) throws -> SDGuideCard? {
+        var descriptor = FetchDescriptor<SDGuideCard>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
     // MARK: Watch items + price points
 
     public func saveWatchItem(_ item: DomainWatchItem, tripID: String) throws {
         var stripped = item
         stripped.pricePoints = []
         let payload = try encoder.encode(stripped)
+        try upsertWatchItem(stripped, tripID: tripID, payload: payload)
+        try context.save()
+    }
+
+    private func upsertWatchItem(_ item: DomainWatchItem, tripID: String, payload: Data) throws {
         if let existing = try fetchWatch(id: item.id) {
             existing.tripID = tripID
             existing.kind = item.kind.rawValue
@@ -619,7 +785,6 @@ public final class SwiftDataTripRepository {
                 payload: payload
             ))
         }
-        try context.save()
     }
 
     public func appendPricePoint(_ point: PricePoint) throws {
@@ -632,7 +797,7 @@ public final class SwiftDataTripRepository {
     }
 
     public func watchItems(tripID: String) throws -> [DomainWatchItem] {
-        let rows = try context.fetch(FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.tripID == tripID }))
+        let rows = try watchRows(tripID: tripID)
         return try rows.sorted { $0.id < $1.id }.map { row in
             var item = try decoder.decode(DomainWatchItem.self, from: row.payload)
             item.currentPriceCents = row.currentPriceCents
@@ -643,20 +808,102 @@ public final class SwiftDataTripRepository {
         }
     }
 
+    private func watchRows(tripID: String) throws -> [SDWatchItem] {
+        try context.fetch(FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.tripID == tripID }))
+    }
+
     private func fetchWatch(id: String) throws -> SDWatchItem? {
         var descriptor = FetchDescriptor<SDWatchItem>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
+    // MARK: Conversation sessions
+
+    public func saveConversationSessions(_ sessions: [ConversationSession]) throws {
+        // Remove all existing sessions first
+        let existing = try context.fetch(FetchDescriptor<SDConversationSession>())
+        for row in existing {
+            context.delete(row)
+        }
+        for session in sessions {
+            let messages = session.messages.map { msg in
+                SDConversationMessage(
+                    id: msg.id,
+                    role: msg.role == .user ? "user" : "assistant",
+                    text: msg.text,
+                    thinkingText: msg.thinkingText,
+                    isThinkingCollapsed: msg.isThinkingCollapsed,
+                    firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
+                    albumJSON: msg.album.flatMap { try? encoder.encode($0) }
+                )
+            }
+            let row = SDConversationSession(
+                id: session.id,
+                mode: session.mode.rawValue,
+                updatedAt: session.updatedAt,
+                messages: messages
+            )
+            context.insert(row)
+        }
+        try context.save()
+    }
+
+    public func loadConversationSessions(engine: any LLMEngine) throws -> [ConversationSession] {
+        let rows = try context.fetch(FetchDescriptor<SDConversationSession>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]))
+        return rows.map { row in
+            let messages = row.messages.sorted { $0.id < $1.id }.map { msg -> ConversationSession.Message in
+                let album: TravelPlanAlbum? = msg.albumJSON.flatMap { try? decoder.decode(TravelPlanAlbum.self, from: $0) }
+                return ConversationSession.Message(
+                    id: msg.id,
+                    role: msg.role == "user" ? .user : .assistant,
+                    text: msg.text,
+                    thinkingText: msg.thinkingText,
+                    isThinkingCollapsed: msg.isThinkingCollapsed,
+                    firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
+                    album: album
+                )
+            }
+            let session = ConversationSession(
+                id: row.id,
+                engine: engine,
+                messages: messages,
+                mode: PlanningMode(rawValue: row.mode) ?? .quick
+            )
+            return session
+        }
+    }
+
     // MARK: Ingestion
 
     /// Ingests a full planning output (trip + watch items) in one transaction.
     public func ingest(_ output: ProductV1PlanningOutput) throws {
-        try save(output.trip)
-        for item in output.watchItems {
-            try saveWatchItem(item, tripID: output.trip.id)
+        let tripPayload = try encoder.encode(output.trip)
+        let watchPayloads = try output.watchItems.map { item -> (DomainWatchItem, Data) in
+            var stripped = item
+            stripped.pricePoints = []
+            return (stripped, try encoder.encode(stripped))
         }
+        let adoptedPlaces = Dictionary(
+            output.trip.days.flatMap(\.stops).map { ($0.place.id, $0.place) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        .values
+        .sorted { $0.id < $1.id }
+        let placePayloads = try adoptedPlaces.map { ($0, try encoder.encode($0)) }
+        let guidePayloads = try output.guideCards.map { ($0, try encoder.encode($0)) }
+
+        try upsertTrip(output.trip, payload: tripPayload)
+        for (place, payload) in placePayloads {
+            try upsertPlace(place, payload: payload)
+        }
+        for (card, payload) in guidePayloads {
+            try upsertGuideCard(card, payload: payload)
+        }
+        for (item, payload) in watchPayloads {
+            try upsertWatchItem(item, tripID: output.trip.id, payload: payload)
+        }
+        try context.save()
     }
 }
 
