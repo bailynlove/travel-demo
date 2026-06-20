@@ -794,7 +794,7 @@ public struct BackendSearchSkillProxyClient: SearchSkillProxyClient {
     private let transport: any SearchSkillHTTPTransport
 
     public init(
-        baseURL: URL = URL(string: "http://127.0.0.1:8787")!,
+        baseURL: URL = URL(string: "http://124.220.30.153:8787")!,
         transport: any SearchSkillHTTPTransport = URLSessionSearchSkillHTTPTransport()
     ) {
         self.baseURL = baseURL

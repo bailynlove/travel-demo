@@ -84,6 +84,17 @@ final class SearchSkillProxyTests: XCTestCase {
         XCTAssertEqual(results.first?.rawProvenance?.provider, "fliggy")
     }
 
+    func testBackendSearchSkillProxyClientDefaultsToConfiguredServer() async throws {
+        let response = #"{"llmInference":false,"results":[]}"#.data(using: .utf8)!
+        let transport = RecordingSearchHTTPTransport(status: 200, data: response)
+        let client = BackendSearchSkillProxyClient(transport: transport)
+
+        _ = try await client.search(SearchSkillRequest(query: "杭州 西湖", destination: "杭州"))
+
+        let request = await transport.lastRequest
+        XCTAssertEqual(request?.url.absoluteString, "http://124.220.30.153:8787/search")
+    }
+
     func testBackendSearchSkillProxyClientMapsBackendFailures() async {
         let response = #"{"error":"search_provider_timeout","message":"provider timeout","llmInference":false}"#
             .data(using: .utf8)!

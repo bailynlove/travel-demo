@@ -3,8 +3,15 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { createServer } from '../src/server.mjs';
 
-test('POST /search uses configured provider and does not fall back to demo data without a key', async () => {
-  const { server } = createServer({ searchEnv: {}, fetchSearch: async () => [] });
+test('POST /search uses FlyAI CLI provider and does not fall back to demo data when CLI is unavailable', async () => {
+  const { server } = createServer({
+    searchEnv: {},
+    runFlyAI: async () => {
+      const error = new Error('spawn flyai ENOENT');
+      error.code = 'ENOENT';
+      throw error;
+    }
+  });
   const response = await request(server, {
     method: 'POST',
     url: '/search',

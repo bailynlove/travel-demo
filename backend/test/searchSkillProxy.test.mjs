@@ -81,12 +81,12 @@ test('rejects invalid search requests before provider execution', async () => {
   assert.equal(res.body.llmInference, false);
 });
 
-test('configured search provider injects the FlyAI key and fails clearly when no key is configured', async () => {
+test('configured search provider invokes the FlyAI CLI and fails clearly when CLI is unavailable', async () => {
   const calls = [];
   const provider = createConfiguredSearchProvider({
-    env: { FLYAI_API_KEY: 'flyai-secret', FLYAI_SEARCH_ENDPOINT: 'https://flyai.example.test/search' },
-    fetchSearch: async ({ endpoint, apiKey, request }) => {
-      calls.push({ endpoint, apiKey, request });
+    env: {},
+    runFlyAI: async ({ command, args, request }) => {
+      calls.push({ command, args, request });
       return [{ title: '西湖真实结果', snippet: '飞猪/FlyAI 返回的真实候选。', provider: 'flyai' }];
     }
   });
@@ -95,25 +95,32 @@ test('configured search provider injects the FlyAI key and fails clearly when no
 
   assert.equal(ok.status, 200);
   assert.deepEqual(calls, [{
-    endpoint: 'https://flyai.example.test/search',
-    apiKey: 'flyai-secret',
+    command: 'flyai',
+    args: ['keyword-search', '--query', '杭州 西湖'],
     request: { query: '杭州 西湖', destination: '杭州', category: 'guide', limit: 5 }
   }]);
   assert.equal(ok.body.llmInference, false);
 
-  const missingKey = await handleSearchSkillRequest({
-    provider: createConfiguredSearchProvider({ env: {}, fetchSearch: async () => [] })
+  const missingCLI = await handleSearchSkillRequest({
+    provider: createConfiguredSearchProvider({
+      env: {},
+      runFlyAI: async () => {
+        const error = new Error('spawn flyai ENOENT');
+        error.code = 'ENOENT';
+        throw error;
+      }
+    })
   }, { query: '杭州 西湖' });
 
-  assert.equal(missingKey.status, 503);
-  assert.equal(missingKey.body.error, 'search_provider_not_configured');
-  assert.equal(missingKey.body.llmInference, false);
+  assert.equal(missingCLI.status, 503);
+  assert.equal(missingCLI.body.error, 'search_provider_not_configured');
+  assert.equal(missingCLI.body.llmInference, false);
 });
 
 test('normalizes real FlyAI response envelopes with optional commerce fields and provenance', async () => {
   const provider = createConfiguredSearchProvider({
-    env: { FLIGGY_API_KEY: 'fliggy-secret' },
-    fetchSearch: async () => ({
+    env: {},
+    runFlyAI: async () => ({
       data: {
         items: [
           {

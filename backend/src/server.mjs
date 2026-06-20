@@ -17,8 +17,8 @@ export function createServer({
   keys = { fliggy: 'DEMO', qunar: 'DEMO', meituan: 'DEMO' },
   fetchQuote = demoFetchQuote(),
   searchEnv = process.env,
-  fetchSearch,
-  searchProvider = createConfiguredSearchProvider({ env: searchEnv, fetchSearch }),
+  runFlyAI,
+  searchProvider = createConfiguredSearchProvider({ env: searchEnv, runFlyAI }),
   sender = async (payload) => console.log('[APNs]', JSON.stringify(payload.aps.alert)),
   clock = () => new Date().toISOString()
 } = {}) {
@@ -92,8 +92,9 @@ function demoFetchQuote() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT ?? 8787);
+  const host = process.env.HOST ?? '0.0.0.0';
   const intervalMs = Number(process.env.TICK_MS ?? 0);
   const { server, tick } = createServer();
-  server.listen(port, () => console.log(`旅人 backend on :${port} (GET /sync, POST /tick, GET /health)`));
+  server.listen(port, host, () => console.log(`旅人 backend on ${host}:${port} (GET /sync, POST /tick, POST /search, GET /health)`));
   if (intervalMs > 0) setInterval(() => tick().catch((e) => console.error('tick error', e)), intervalMs);
 }

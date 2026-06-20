@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
 /**
  * Search Skill Proxy for the thin no-LLM backend. It normalizes provider output
  * from FlyAI-style search skills into the app's planning-loop shape.
@@ -38,11 +43,12 @@ export async function handleSearchSkillRequest({ provider }, body) {
 function providerFailureFor(err) {
   const code = optionalString(err?.code)?.toUpperCase();
   const status = Number(err?.status ?? err?.statusCode);
+  const message = String(err?.message ?? err).toLowerCase();
   if (status === 429) {
     return { status: 429, error: 'search_provider_rate_limited' };
   }
-  if (status === 401 || status === 403) {
-    return { status, error: 'search_provider_auth_failed' };
+  if (status === 401 || status === 403 || message.includes('unauthorized') || message.includes('invalid api key') || message.includes('forbidden')) {
+    return { status: status === 403 ? 403 : 401, error: 'search_provider_auth_failed' };
   }
   if (code === 'ETIMEDOUT' || code === 'TIMEOUT' || status === 408 || status === 504) {
     return { status: 504, error: 'search_provider_timeout' };
@@ -59,16 +65,22 @@ export class SearchProviderConfigurationError extends Error {
 
 export function createConfiguredSearchProvider({
   env = process.env,
-  fetchSearch = defaultFetchSearch
+  runFlyAI = defaultRunFlyAI
 } = {}) {
   return async (request) => {
-    const apiKey = firstEnv(env, ['FLYAI_API_KEY', 'FLIGGY_API_KEY', 'ALIBABA_FLYAI_API_KEY']);
-    if (!apiKey) {
-      throw new SearchProviderConfigurationError('FlyAI/Fliggy search api key is not configured');
+    try {
+      return await runFlyAI({
+        command: optionalString(env?.FLYAI_CLI_PATH) ?? 'flyai',
+        args: flyAIArgsFor(request, env),
+        env,
+        request
+      });
+    } catch (err) {
+      if (err?.code === 'ENOENT' || /not configured|no api key|missing api key/i.test(String(err?.message ?? err))) {
+        throw new SearchProviderConfigurationError('FlyAI CLI is not installed or configured');
+      }
+      throw err;
     }
-    const endpoint = firstEnv(env, ['FLYAI_SEARCH_ENDPOINT', 'FLIGGY_SEARCH_ENDPOINT'])
-      ?? 'https://api.flyai.alibaba.com/v1/skills/travel/search';
-    return fetchSearch({ endpoint, apiKey, request });
   };
 }
 
@@ -84,26 +96,38 @@ export function createDemoSearchProvider() {
   ];
 }
 
-async function defaultFetchSearch({ endpoint, apiKey, request }) {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'authorization': `Bearer ${apiKey}`,
-      'content-type': 'application/json'
-    },
-    body: JSON.stringify({
-      query: request.query,
-      destination: request.destination,
-      category: request.category,
-      limit: request.limit
-    })
+async function defaultRunFlyAI({ command, args, env }) {
+  const { stdout } = await execFileAsync(command, args, {
+    env: { ...process.env, ...env },
+    timeout: Number(env?.FLYAI_CLI_TIMEOUT_MS ?? 30_000),
+    maxBuffer: 1024 * 1024 * 5
   });
-  if (!response.ok) {
-    const error = new Error(`FlyAI search failed: HTTP ${response.status}`);
-    error.status = response.status;
-    throw error;
+  return parseFlyAIJSON(stdout);
+}
+
+function flyAIArgsFor(request, env) {
+  const searchCommand = optionalString(env?.FLYAI_SEARCH_COMMAND) ?? 'keyword-search';
+  return [searchCommand, '--query', request.query];
+}
+
+function parseFlyAIJSON(stdout) {
+  const text = String(stdout ?? '').trim();
+  if (!text) return [];
+  try {
+    return JSON.parse(text);
+  } catch {
+    const objectStart = text.indexOf('{');
+    const objectEnd = text.lastIndexOf('}');
+    if (objectStart >= 0 && objectEnd > objectStart) {
+      return JSON.parse(text.slice(objectStart, objectEnd + 1));
+    }
+    const arrayStart = text.indexOf('[');
+    const arrayEnd = text.lastIndexOf(']');
+    if (arrayStart >= 0 && arrayEnd > arrayStart) {
+      return JSON.parse(text.slice(arrayStart, arrayEnd + 1));
+    }
+    throw new Error('FlyAI CLI did not return JSON');
   }
-  return response.json();
 }
 
 function normalizeRequest(body) {
@@ -179,14 +203,6 @@ function clampLimit(value) {
   const parsed = Number(value ?? 5);
   if (!Number.isFinite(parsed)) return 5;
   return Math.max(1, Math.min(10, Math.trunc(parsed)));
-}
-
-function firstEnv(env, names) {
-  for (const name of names) {
-    const value = optionalString(env?.[name]);
-    if (value) return value;
-  }
-  return undefined;
 }
 
 function slug(value) {
