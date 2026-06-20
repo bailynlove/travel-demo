@@ -1,3 +1,17 @@
 # Trash
 .DS_Store
 .gstack/
+*.swp
+
+# Project settings
+ios-prototype/TravellingPrototype.xcodeproj/project.pbxproj
+**/xcuserdata/
+ios-prototype/.swiftpm/xcode/
+
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Local secrets
+.env
+.env.*

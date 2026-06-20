@@ -1,7 +1,8 @@
-# 旅人 · Agent 与数据架构（工程落地稿）
+# Freego · Agent 与数据架构（工程落地稿）
 
 > 这份是「长什么样、怎么搭」的落地稿，给工程同学看。
-> 「为什么这么选」见 `docs/adr/0001–0004`；领域词汇见根目录 `CONTEXT.md`。
+> 「为什么这么选」见 `docs/adr/0001–0005`；领域词汇见根目录 `CONTEXT.md`。
+> 注意：ADR-0005 已取代 ADR-0002 的「后端永不跑 LLM」旧约束；盯盘现在采用本地 MNN 编排 + 云端模型协同判断边界事件。
 > 现状基线：`ios-prototype/` 目前只有 UI 皮 + 一份硬编码 `TripNowMock.kansai`，**无任何持久层**。本稿描述要补的数据层与 Agent 层。
 
 ---
@@ -9,12 +10,12 @@
 ## 0. 一张图
 
 ```
-┌─ 薄后端（无 LLM；Node/Go 皆可） ───────────┐        ┌─ iPhone（17 Pro Max）· 100% 端侧推理 ─────────┐
+┌─ 云端协同后端（Provider + 调度 + 边界判断）─┐        ┌─ iPhone（17 Pro Max）· MNN 端侧编排 ─────────┐
 │ Scheduler (cron 每 N 小时)                 │        │ Qwen3.5-4B  (MNN-LLM · HQQ 4bit · SME2)        │
 │   └─► API Proxy (持飞猪/去哪儿/美团官方 key)│◄─取数──│   ▲ ToolRouter 解析 <tool_call>                 │
-│         └─► 写 PricePoint ─┐               │  proxy │   │                                            │
-│   PriceEvent 检测 ─► APNs ─┼─► 推送         │──推送─►│ SkillRunner ┬ 攻略搜集(深研/思考)               │
-│   Sync API  ◄──────────────┼── 拉同步       │◄─同步──│             ├ 盯盘·预测段(思考)                  │
+│         └─► 写 WatchData ─┐                │  proxy │   │                                            │
+│   Event 检测/云端模型判断 ─┼─► APNs         │──推送─►│ SkillRunner ┬ 攻略搜集(深研/思考)               │
+│   Sync API  ◄─────────────┼── 拉同步        │◄─同步──│             ├ 盯盘·拆解/预测(思考)               │
 └────────────────────────────┘               │        │             ├ 快速模式(受限 ReAct ≤3 步)        │
                                              │        │             └ reflect(trip 收尾)               │
                                              │        │ ContextBuilder(记忆注入) · ModeSelector        │
@@ -25,13 +26,13 @@
                                              └────────┘ └────────────────────────────────────────────┘
 ```
 
-参与方职责一句话：**后端只搬数据、不思考；手机只思考、不持 key；文件只存记忆与审计。**
+参与方职责一句话：**手机负责拆解、编排与解释；云端负责可靠调度、Provider key、数据采集与边界通知判断；文件只存记忆、审计与 WatchDataFile。**
 
 ---
 
 ## 1. 数据模型（SwiftData）
 
-新建 SPM 模块或在 `TravellingPrototypeCore` 内加 `@Model` 实体。**这些是真相源**；现有的 `TripNowTrip/Day/Stop` 等 presentation 结构降级为「从这些实体投影出来的 view model」。
+新建 SPM 模块或在 `FreegoPrototypeCore` 内加 `@Model` 实体。**这些是真相源**；现有的 `TripNowTrip/Day/Stop` 等 presentation 结构降级为「从这些实体投影出来的 view model」。
 
 ```swift
 import SwiftData
@@ -254,13 +255,13 @@ tool.upsertStop(stops...) ; tool.writeTrip/Day(...)
 
 ## 6. 定时盯盘 skill（两段）
 
-**采集段（后端 cron，无 LLM）**
+**采集段（云端 cron + ProviderAdapter + 可选云端模型）**
 
 ```
-每 N 小时，对每个 isActive 的 WatchItem：
-  quote = officialAPI.getQuote(providerRef)     # 持 key
-  写 PricePoint(ts, price, source)
-  if 触发阈值/显著变动：APNs 推送 + 标记 PriceEvent
+每 N 小时，对每个 MonitorJob：
+  result = providerAdapter.fetch(job)           # 持 key / 调 FlyAI 等官方 skill
+  写 PricePoint / AvailabilityPoint
+  if 规则命中或云端模型判断需提醒：APNs 推送 + 标记 PriceEvent / AvailabilityEvent
 端侧打开/前台时经 Sync API 拉增量到 SwiftData
 ```
 
@@ -275,21 +276,22 @@ app 打开或同步后：
                                                 #   禁「稳赚/必降/保证最低价」（拒绝则重试）
 ```
 
-**WatchItem 生成**：用户确认 Trip 时，确定性步骤从 Stops/交通段抽取可定价标的 → `createWatchItem` → 向后端注册调度。
+**WatchPlan 生成**：用户显式开启盯盘后，端侧 MNN 从 Trip 和用户选择的 WatchCategory 拆出 WatchItem，生成结构化 WatchPlan 和 `盯盘计划.md`，再按 WatchItem 向云端注册 MonitorJob。
 
 ---
 
-## 7. 后端（详见 ADR-0002）
+## 7. 后端（详见 ADR-0005）
 
 | 端点/任务 | 职责 |
 |---|---|
-| `Scheduler` (cron) | 周期触发采集段 |
-| `API Proxy` | 持飞猪/去哪儿/美团官方 key，代理 `searchGuide/getQuote/...`，对手机隐藏 key |
-| `PricePoint Writer` | 采集结果落用户数据 |
-| `APNs` | 价格事件推送 |
-| `Sync API` | 端侧拉 PricePoint/WatchItem 增量 |
+| `Scheduler` (cron) | 周期触发 MonitorJob |
+| `ProviderAdapter` | 持官方 key，翻译 Freego ToolManifest 到 FlyAI/Fliggy 等官方 skill/API |
+| `WatchData Writer` | 采集 PricePoint / AvailabilityPoint，并 append WatchDataFile |
+| `NotificationPolicy` | 规则优先，云端模型处理边界事件 |
+| `APNs` | 价格 / 可订性事件推送 |
+| `Sync API` | 端侧拉 WatchData 增量 |
 
-**永不跑 LLM**——这是赛事「推理 100% 端侧」字面成立的关键。技术栈不限，薄即可。
+云端允许在盯盘通知边界判断中使用模型；端侧 MNN 仍负责 WatchPlan 拆解、ForecastEngine 解释与用户可见的决策建议。
 
 ---
 
@@ -309,7 +311,7 @@ app 打开或同步后：
 
 ## 9. UI 接线（现有皮怎么连）
 
-- `CreateScreen`（`TravellingPrototypeApp.swift:1693`）：加「生成行程」动作 → 组 `PlanningRequest`（用现有 chips：节奏/主题/交通/住宿/人数/预算 + 路线卡 + 自由文本）→ 跑攻略搜集 skill。
+- `CreateScreen`（`FreegoPrototypeApp.swift:1693`）：加「生成行程」动作 → 组 `PlanningRequest`（用现有 chips：节奏/主题/交通/住宿/人数/预算 + 路线卡 + 自由文本）→ 跑攻略搜集 skill。
 - `TripNowRoutePlayer` / `TripAlbumOverlay`：数据源从 `TripNowMock.kansai` 切到 `@Query` 出来的 `Trip`，presentation 结构由实体投影。
 - 盯盘页：读 `WatchItem.pricePoints` 画曲线 + `Prediction`（带护栏文案）。
 - 「我的偏好」：读 `PreferenceMirror`（或直接读 `preference.§` 按行渲染成 chip）。

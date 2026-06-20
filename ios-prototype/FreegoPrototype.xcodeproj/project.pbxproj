@@ -1,0 +1,480 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		184C81892FD69D860078CBA4 /* MNN.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 184C81882FD69D860078CBA4 /* MNN.framework */; };
+		187B1C692FDA57640003D87F /* adjustment-memory.sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100040 /* adjustment-memory.sample.json */; };
+		187B1C6A2FDA57640003D87F /* adjustment-preserve-fushimi-sunset.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100044 /* adjustment-preserve-fushimi-sunset.json */; };
+		187B1C6B2FDA57640003D87F /* create-catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100045 /* create-catalog.json */; };
+		187B1C6C2FDA57640003D87F /* decision-assist.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010004A /* decision-assist.json */; };
+		187B1C6D2FDA57640003D87F /* home.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100042 /* home.json */; };
+		187B1C6E2FDA57640003D87F /* itinerary-kansai-day3.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100043 /* itinerary-kansai-day3.json */; };
+		187B1C6F2FDA57640003D87F /* journal-day3.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010004B /* journal-day3.json */; };
+		187B1C702FDA57640003D87F /* place-sources.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100048 /* place-sources.json */; };
+		187B1C712FDA57640003D87F /* price-chart-kansai-flight.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100047 /* price-chart-kansai-flight.json */; };
+		187B1C722FDA57640003D87F /* trip-now-kansai.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100041 /* trip-now-kansai.json */; };
+		187B1C732FDA57640003D87F /* watch.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100046 /* watch.json */; };
+		188BEFF72FD6C5580048B573 /* MNNLLMBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */; };
+		188BEFF82FD6C5580048B573 /* MNNLLMEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */; };
+		8F01A9B72A3C4D5E00100001 /* FreegoPrototypeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */; };
+		8F01A9B72A3C4D5E00100012 /* Core.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100013 /* Core.swift */; };
+		8F01A9B72A3C4D5E00100015 /* ProductDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100016 /* ProductDataStore.swift */; };
+		8F01A9B72A3C4D5E00100017 /* ProductDomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100018 /* ProductDomainModels.swift */; };
+		8F01A9B72A3C4D5E00100019 /* ProductPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010001A /* ProductPlanning.swift */; };
+		8F01A9B72A3C4D5E0010001B /* ProductDomainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010001C /* ProductDomainStore.swift */; };
+		8F01A9B72A3C4D5E0010001D /* ProductMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010001E /* ProductMemory.swift */; };
+		8F01A9B72A3C4D5E0010001F /* ProductAgentRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100020 /* ProductAgentRuntime.swift */; };
+		8F01A9B72A3C4D5E00100021 /* ProductWatchPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100022 /* ProductWatchPlan.swift */; };
+		BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */ = {isa = PBXBuildFile; fileRef = BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		184C81882FD69D860078CBA4 /* MNN.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MNN.framework; path = Frameworks/MNN.framework; sourceTree = "<group>"; };
+		188BEFF32FD6C5580048B573 /* MNNLLMBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MNNLLMBridge.h; sourceTree = "<group>"; };
+		188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MNNLLMBridge.mm; sourceTree = "<group>"; };
+		188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MNNLLMEngine.swift; sourceTree = "<group>"; };
+		188BEFF92FD6C57E0048B573 /* FreegoPrototype-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FreegoPrototype-Bridging-Header.h"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreegoPrototypeApp.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100003 /* FreegoPrototype.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FreegoPrototype.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8F01A9B72A3C4D5E00100013 /* Core.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Core.swift; path = Sources/FreegoPrototypeCore/Core.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100016 /* ProductDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductDataStore.swift; path = Sources/FreegoPrototypeCore/ProductDataStore.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100018 /* ProductDomainModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductDomainModels.swift; path = Sources/FreegoPrototypeCore/ProductDomainModels.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E0010001A /* ProductPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductPlanning.swift; path = Sources/FreegoPrototypeCore/ProductPlanning.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E0010001C /* ProductDomainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductDomainStore.swift; path = Sources/FreegoPrototypeCore/ProductDomainStore.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E0010001E /* ProductMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductMemory.swift; path = Sources/FreegoPrototypeCore/ProductMemory.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100020 /* ProductAgentRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductAgentRuntime.swift; path = Sources/FreegoPrototypeCore/ProductAgentRuntime.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100022 /* ProductWatchPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProductWatchPlan.swift; path = Sources/FreegoPrototypeCore/ProductWatchPlan.swift; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100040 /* adjustment-memory.sample.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "adjustment-memory.sample.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100041 /* trip-now-kansai.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "trip-now-kansai.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100042 /* home.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = home.json; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100043 /* itinerary-kansai-day3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "itinerary-kansai-day3.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100044 /* adjustment-preserve-fushimi-sunset.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "adjustment-preserve-fushimi-sunset.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100045 /* create-catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "create-catalog.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100046 /* watch.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = watch.json; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100047 /* price-chart-kansai-flight.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "price-chart-kansai-flight.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E00100048 /* place-sources.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "place-sources.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E0010004A /* decision-assist.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "decision-assist.json"; sourceTree = "<group>"; };
+		8F01A9B72A3C4D5E0010004B /* journal-day3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "journal-day3.json"; sourceTree = "<group>"; };
+		BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Qwen3-5-2B"; path = "../../MNN/transformers/llm/export/Qwen3-5-2B"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8F01A9B72A3C4D5E00100004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				184C81892FD69D860078CBA4 /* MNN.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		184C81872FD69D860078CBA4 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				184C81882FD69D860078CBA4 /* MNN.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		188BEFF62FD6C5580048B573 /* MNNBridge */ = {
+			isa = PBXGroup;
+			children = (
+				188BEFF92FD6C57E0048B573 /* FreegoPrototype-Bridging-Header.h */,
+				188BEFF32FD6C5580048B573 /* MNNLLMBridge.h */,
+				188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */,
+				188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */,
+			);
+			path = MNNBridge;
+			sourceTree = "<group>";
+		};
+		8F01A9B72A3C4D5E00100005 = {
+			isa = PBXGroup;
+			children = (
+				BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */,
+				8F01A9B72A3C4D5E00100006 /* FreegoPrototype */,
+				8F01A9B72A3C4D5E00100014 /* FreegoPrototypeCore */,
+				184C81872FD69D860078CBA4 /* Frameworks */,
+				8F01A9B72A3C4D5E00100007 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		8F01A9B72A3C4D5E00100006 /* FreegoPrototype */ = {
+			isa = PBXGroup;
+			children = (
+				188BEFF62FD6C5580048B573 /* MNNBridge */,
+				8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */,
+			);
+			path = FreegoPrototype;
+			sourceTree = "<group>";
+		};
+		8F01A9B72A3C4D5E00100007 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8F01A9B72A3C4D5E00100003 /* FreegoPrototype.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		8F01A9B72A3C4D5E00100014 /* FreegoPrototypeCore */ = {
+			isa = PBXGroup;
+			children = (
+				8F01A9B72A3C4D5E00100013 /* Core.swift */,
+				8F01A9B72A3C4D5E00100016 /* ProductDataStore.swift */,
+				8F01A9B72A3C4D5E00100018 /* ProductDomainModels.swift */,
+				8F01A9B72A3C4D5E0010001A /* ProductPlanning.swift */,
+				8F01A9B72A3C4D5E0010001C /* ProductDomainStore.swift */,
+				8F01A9B72A3C4D5E0010001E /* ProductMemory.swift */,
+				8F01A9B72A3C4D5E00100020 /* ProductAgentRuntime.swift */,
+				8F01A9B72A3C4D5E00100022 /* ProductWatchPlan.swift */,
+				8F01A9B72A3C4D5E00100049 /* Fixtures */,
+			);
+			name = FreegoPrototypeCore;
+			sourceTree = "<group>";
+		};
+		8F01A9B72A3C4D5E00100049 /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				8F01A9B72A3C4D5E00100040 /* adjustment-memory.sample.json */,
+				8F01A9B72A3C4D5E00100044 /* adjustment-preserve-fushimi-sunset.json */,
+				8F01A9B72A3C4D5E00100045 /* create-catalog.json */,
+				8F01A9B72A3C4D5E0010004A /* decision-assist.json */,
+				8F01A9B72A3C4D5E00100042 /* home.json */,
+				8F01A9B72A3C4D5E00100043 /* itinerary-kansai-day3.json */,
+				8F01A9B72A3C4D5E0010004B /* journal-day3.json */,
+				8F01A9B72A3C4D5E00100048 /* place-sources.json */,
+				8F01A9B72A3C4D5E00100047 /* price-chart-kansai-flight.json */,
+				8F01A9B72A3C4D5E00100041 /* trip-now-kansai.json */,
+				8F01A9B72A3C4D5E00100046 /* watch.json */,
+			);
+			name = Fixtures;
+			path = Sources/FreegoPrototypeCore/Fixtures;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8F01A9B72A3C4D5E00100008 /* FreegoPrototype */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8F01A9B72A3C4D5E00100009 /* Build configuration list for PBXNativeTarget "FreegoPrototype" */;
+			buildPhases = (
+				8F01A9B72A3C4D5E0010000A /* Sources */,
+				8F01A9B72A3C4D5E00100004 /* Frameworks */,
+				187B1C642FDA55AD0003D87F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FreegoPrototype;
+			productName = FreegoPrototype;
+			productReference = 8F01A9B72A3C4D5E00100003 /* FreegoPrototype.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8F01A9B72A3C4D5E0010000C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2620;
+				LastUpgradeCheck = 2620;
+				TargetAttributes = {
+					8F01A9B72A3C4D5E00100008 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+				};
+			};
+			buildConfigurationList = 8F01A9B72A3C4D5E0010000D /* Build configuration list for PBXProject "FreegoPrototype" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 8F01A9B72A3C4D5E00100005;
+			productRefGroup = 8F01A9B72A3C4D5E00100007 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8F01A9B72A3C4D5E00100008 /* FreegoPrototype */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		187B1C642FDA55AD0003D87F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */,
+				187B1C692FDA57640003D87F /* adjustment-memory.sample.json in Resources */,
+				187B1C6A2FDA57640003D87F /* adjustment-preserve-fushimi-sunset.json in Resources */,
+				187B1C6B2FDA57640003D87F /* create-catalog.json in Resources */,
+				187B1C6C2FDA57640003D87F /* decision-assist.json in Resources */,
+				187B1C6D2FDA57640003D87F /* home.json in Resources */,
+				187B1C6E2FDA57640003D87F /* itinerary-kansai-day3.json in Resources */,
+				187B1C6F2FDA57640003D87F /* journal-day3.json in Resources */,
+				187B1C702FDA57640003D87F /* place-sources.json in Resources */,
+				187B1C712FDA57640003D87F /* price-chart-kansai-flight.json in Resources */,
+				187B1C722FDA57640003D87F /* trip-now-kansai.json in Resources */,
+				187B1C732FDA57640003D87F /* watch.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8F01A9B72A3C4D5E0010000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8F01A9B72A3C4D5E00100001 /* FreegoPrototypeApp.swift in Sources */,
+				8F01A9B72A3C4D5E00100012 /* Core.swift in Sources */,
+				8F01A9B72A3C4D5E00100015 /* ProductDataStore.swift in Sources */,
+				8F01A9B72A3C4D5E00100017 /* ProductDomainModels.swift in Sources */,
+				8F01A9B72A3C4D5E00100019 /* ProductPlanning.swift in Sources */,
+				8F01A9B72A3C4D5E0010001B /* ProductDomainStore.swift in Sources */,
+				8F01A9B72A3C4D5E0010001D /* ProductMemory.swift in Sources */,
+				8F01A9B72A3C4D5E0010001F /* ProductAgentRuntime.swift in Sources */,
+				8F01A9B72A3C4D5E00100021 /* ProductWatchPlan.swift in Sources */,
+				188BEFF72FD6C5580048B573 /* MNNLLMBridge.mm in Sources */,
+				188BEFF82FD6C5580048B573 /* MNNLLMEngine.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		8F01A9B72A3C4D5E0010000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		8F01A9B72A3C4D5E0010000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		8F01A9B72A3C4D5E00100010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NCLNM45LJZ;
+				ENABLE_PREVIEWS = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(SRCROOT)/Frameworks",
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"MNN_ENABLED=1",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Frameworks/MNN.framework/Headers";
+				INFOPLIST_KEY_CFBundleDisplayName = "Freego Prototype";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
+				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.FreegoPrototype;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/FreegoPrototype/MNNBridge/FreegoPrototype-Bridging-Header.h";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		8F01A9B72A3C4D5E00100011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NCLNM45LJZ;
+				ENABLE_PREVIEWS = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+					"$(SRCROOT)/Frameworks",
+				);
+				"GCC_PREPROCESSOR_DEFINITIONS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"MNN_ENABLED=1",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Frameworks/MNN.framework/Headers";
+				INFOPLIST_KEY_CFBundleDisplayName = "Freego Prototype";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
+				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.FreegoPrototype;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/FreegoPrototype/MNNBridge/FreegoPrototype-Bridging-Header.h";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		8F01A9B72A3C4D5E00100009 /* Build configuration list for PBXNativeTarget "FreegoPrototype" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8F01A9B72A3C4D5E00100010 /* Debug */,
+				8F01A9B72A3C4D5E00100011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8F01A9B72A3C4D5E0010000D /* Build configuration list for PBXProject "FreegoPrototype" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8F01A9B72A3C4D5E0010000E /* Debug */,
+				8F01A9B72A3C4D5E0010000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8F01A9B72A3C4D5E0010000C /* Project object */;
+}

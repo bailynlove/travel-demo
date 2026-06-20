@@ -112,7 +112,7 @@ function WatchA() {
           <button style={{ flex: 1.4, border: 'none', background: 'var(--brand)', color: '#fff', fontFamily: 'var(--sans)', fontSize: 14.5, fontWeight: 600, padding: '14px', borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7 }}>去官方渠道下单<Icon name="arrowUpRight" size={16} color="#fff" stroke={2.2} /></button>
         </div>
         <div style={{ fontSize: 10.5, color: 'var(--ink-3)', lineHeight: 1.5, marginTop: 11, textWrap: 'pretty' }}>
-          预测仅供参考，不构成购买建议。价格受航司调价、节假日等多因素影响，旅人不对准确性负责。
+          预测仅供参考，不构成购买建议。价格受航司调价、节假日等多因素影响，Freego 不对准确性负责。
         </div>
       </div>
     </div>
