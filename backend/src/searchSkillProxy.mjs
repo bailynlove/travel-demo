@@ -152,17 +152,20 @@ function normalizeRequest(body) {
 
 function normalizeResults(results) {
   const items = resultItems(results);
-  return items.map((item, index) => compactObject({
-    id: optionalString(item?.id) ?? optionalString(item?.itemId) ?? optionalString(item?.externalID) ?? `result-${index + 1}`,
-    title: optionalString(item?.title) ?? optionalString(item?.name) ?? '未命名结果',
-    url: optionalString(item?.url) ?? optionalString(item?.link) ?? optionalString(item?.deepLink),
-    snippet: optionalString(item?.snippet) ?? optionalString(item?.summary) ?? optionalString(item?.description) ?? '',
-    source: optionalString(item?.source) ?? optionalString(item?.provider) ?? 'unknown',
-    price: optionalPlainObject(item?.price),
-    location: optionalPlainObject(item?.location),
-    rating: optionalNumber(item?.rating),
-    rawProvenance: provenanceFor(item, index)
-  }));
+  return items.map((rawItem, index) => {
+    const item = unwrapResultItem(rawItem);
+    return compactObject({
+      id: optionalString(item?.id) ?? optionalString(item?.itemId) ?? optionalString(item?.externalID) ?? `result-${index + 1}`,
+      title: optionalString(item?.title) ?? optionalString(item?.name) ?? '未命名结果',
+      url: optionalString(item?.url) ?? optionalString(item?.link) ?? optionalString(item?.deepLink) ?? optionalString(item?.jumpUrl),
+      snippet: optionalString(item?.snippet) ?? optionalString(item?.summary) ?? optionalString(item?.description) ?? '',
+      source: sourceFor(item),
+      price: priceFor(item),
+      location: locationFor(item),
+      rating: optionalNumber(item?.rating) ?? optionalNumber(item?.star),
+      rawProvenance: provenanceFor(item, index)
+    });
+  });
 }
 
 function resultItems(results) {
@@ -172,10 +175,25 @@ function resultItems(results) {
   if (Array.isArray(results?.list)) return results.list;
   if (Array.isArray(results?.data?.results)) return results.data.results;
   if (Array.isArray(results?.data?.items)) return results.data.items;
+  if (Array.isArray(results?.data?.itemList)) return results.data.itemList;
   if (Array.isArray(results?.data?.list)) return results.data.list;
   const contentItems = contentTextItems(results);
   if (contentItems.length > 0) return contentItems;
   return [];
+}
+
+function unwrapResultItem(item) {
+  if (item?.info && typeof item.info === 'object' && !Array.isArray(item.info)) {
+    return {
+      ...item.info,
+      id: item.info.id ?? item.id,
+      itemId: item.info.itemId ?? item.itemId,
+      externalID: item.info.externalID ?? item.externalID,
+      source: item.info.source ?? item.source,
+      provider: item.info.provider ?? item.provider
+    };
+  }
+  return item;
 }
 
 function contentTextItems(results) {
@@ -222,13 +240,44 @@ function parseEmbeddedJSON(text) {
 }
 
 function provenanceFor(item, index) {
-  const provider = optionalString(item?.provider) ?? optionalString(item?.source);
+  const provider = sourceFor(item);
   const externalID = optionalString(item?.externalID) ?? optionalString(item?.itemId) ?? optionalString(item?.id);
   if (!provider && !externalID) return undefined;
   return compactObject({
     provider: provider ?? 'unknown',
     externalID: externalID ?? `result-${index + 1}`
   });
+}
+
+function sourceFor(item) {
+  return optionalString(item?.source)
+    ?? optionalString(item?.provider)
+    ?? (String(item?.jumpUrl ?? item?.url ?? '').includes('feizhu.com') ? 'fliggy' : 'unknown');
+}
+
+function priceFor(item) {
+  const price = optionalPlainObject(item?.price);
+  if (price) return price;
+  const ticketPrice = optionalString(item?.ticketInfo?.price);
+  if (ticketPrice) return compactObject({ display: ticketPrice, amount: priceAmount(ticketPrice), currency: 'CNY' });
+  const textPrice = optionalString(item?.price);
+  if (textPrice) return compactObject({ display: textPrice, amount: priceAmount(textPrice) });
+  return undefined;
+}
+
+function locationFor(item) {
+  const location = optionalPlainObject(item?.location);
+  if (location) return location;
+  const address = optionalString(item?.address);
+  const lat = optionalNumber(item?.lat) ?? optionalNumber(item?.latitude);
+  const lng = optionalNumber(item?.lng) ?? optionalNumber(item?.longitude);
+  if (!address && lat === undefined && lng === undefined) return undefined;
+  return compactObject({ address, lat, lng });
+}
+
+function priceAmount(value) {
+  const match = String(value).match(/[0-9]+(?:\.[0-9]+)?/);
+  return match ? Number(match[0]) : undefined;
 }
 
 function optionalString(value) {

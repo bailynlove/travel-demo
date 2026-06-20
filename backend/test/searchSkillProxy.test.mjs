@@ -184,6 +184,85 @@ test('normalizes real FlyAI response envelopes with optional commerce fields and
   }]);
 });
 
+test('normalizes FlyAI POI itemList results', async () => {
+  const res = await handleSearchSkillRequest({
+    provider: async () => ({
+      data: {
+        itemList: [
+          {
+            id: '1874',
+            name: '西湖风景名胜区',
+            jumpUrl: 'https://a.feizhu.com/02c7uP',
+            description: '西湖古称“钱塘湖”，适合慢游。',
+            address: '浙江省杭州市西湖区龙井路1号',
+            category: '山湖田园',
+            latitude: '30.222741',
+            longitude: '120.121303'
+          }
+        ]
+      }
+    })
+  }, {
+    query: '西湖',
+    destination: '杭州',
+    category: 'poi'
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.results, [{
+    id: '1874',
+    title: '西湖风景名胜区',
+    url: 'https://a.feizhu.com/02c7uP',
+    snippet: '西湖古称“钱塘湖”，适合慢游。',
+    source: 'fliggy',
+    location: {
+      address: '浙江省杭州市西湖区龙井路1号',
+      lat: 30.222741,
+      lng: 120.121303
+    },
+    rawProvenance: {
+      provider: 'fliggy',
+      externalID: '1874'
+    }
+  }]);
+});
+
+test('normalizes FlyAI keyword itemList info results', async () => {
+  const res = await handleSearchSkillRequest({
+    provider: async () => ({
+      data: {
+        itemList: [
+          {
+            info: {
+              jumpUrl: 'https://a.feizhu.com/40qw1w',
+              price: null,
+              star: '4',
+              title: '柏林火车东站 Moxy 酒店'
+            }
+          }
+        ]
+      }
+    })
+  }, {
+    query: 'things to do in Tokyo',
+    category: 'guide'
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.results, [{
+    id: 'result-1',
+    title: '柏林火车东站 Moxy 酒店',
+    url: 'https://a.feizhu.com/40qw1w',
+    snippet: '',
+    source: 'fliggy',
+    rating: 4,
+    rawProvenance: {
+      provider: 'fliggy',
+      externalID: 'result-1'
+    }
+  }]);
+});
+
 test('normalizes FlyAI MCP text content into search results', async () => {
   const res = await handleSearchSkillRequest({
     provider: async () => ({
