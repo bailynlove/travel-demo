@@ -96,7 +96,7 @@ test('configured search provider invokes the FlyAI CLI and fails clearly when CL
   assert.equal(ok.status, 200);
   assert.deepEqual(calls, [{
     command: 'flyai',
-    args: ['keyword-search', '--query', '杭州 西湖'],
+    args: ['ai-search', '--query', '杭州 西湖'],
     request: { query: '杭州 西湖', destination: '杭州', category: 'guide', limit: 5 }
   }]);
   assert.equal(ok.body.llmInference, false);
@@ -115,6 +115,29 @@ test('configured search provider invokes the FlyAI CLI and fails clearly when CL
   assert.equal(missingCLI.status, 503);
   assert.equal(missingCLI.body.error, 'search_provider_not_configured');
   assert.equal(missingCLI.body.llmInference, false);
+});
+
+test('routes POI searches to FlyAI search-poi with city and keyword', async () => {
+  const calls = [];
+  const provider = createConfiguredSearchProvider({
+    env: {},
+    runFlyAI: async ({ command, args }) => {
+      calls.push({ command, args });
+      return [];
+    }
+  });
+
+  const res = await handleSearchSkillRequest({ provider }, {
+    query: '杭州 西湖',
+    destination: '杭州',
+    category: 'poi'
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [{
+    command: 'flyai',
+    args: ['search-poi', '--city-name', '杭州', '--keyword', '杭州 西湖']
+  }]);
 });
 
 test('normalizes real FlyAI response envelopes with optional commerce fields and provenance', async () => {
@@ -177,6 +200,13 @@ test('surfaces provider timeout and rate limit as distinct structured errors', a
   assert.equal(rateLimitRes.status, 429);
   assert.equal(rateLimitRes.body.error, 'search_provider_rate_limited');
   assert.equal(rateLimitRes.body.llmInference, false);
+
+  const cliRateLimit = new Error('MCP HTTP 429: Rate limit exceeded');
+  const cliRateLimitRes = await handleSearchSkillRequest({ provider: async () => { throw cliRateLimit; } }, { query: '杭州' });
+
+  assert.equal(cliRateLimitRes.status, 429);
+  assert.equal(cliRateLimitRes.body.error, 'search_provider_rate_limited');
+  assert.equal(cliRateLimitRes.body.llmInference, false);
 });
 
 test('surfaces invalid provider credentials as a structured configuration error', async () => {

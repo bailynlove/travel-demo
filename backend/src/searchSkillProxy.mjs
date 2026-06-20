@@ -44,7 +44,7 @@ function providerFailureFor(err) {
   const code = optionalString(err?.code)?.toUpperCase();
   const status = Number(err?.status ?? err?.statusCode);
   const message = String(err?.message ?? err).toLowerCase();
-  if (status === 429) {
+  if (status === 429 || message.includes('429') || message.includes('rate limit')) {
     return { status: 429, error: 'search_provider_rate_limited' };
   }
   if (status === 401 || status === 403 || message.includes('unauthorized') || message.includes('invalid api key') || message.includes('forbidden')) {
@@ -106,8 +106,17 @@ async function defaultRunFlyAI({ command, args, env }) {
 }
 
 function flyAIArgsFor(request, env) {
-  const searchCommand = optionalString(env?.FLYAI_SEARCH_COMMAND) ?? 'keyword-search';
-  return [searchCommand, '--query', request.query];
+  const searchCommand = optionalString(env?.FLYAI_SEARCH_COMMAND) ?? 'auto';
+  if (searchCommand !== 'auto') {
+    return [searchCommand, '--query', request.query];
+  }
+  if (request.category === 'poi' && request.destination) {
+    return ['search-poi', '--city-name', request.destination, '--keyword', request.query];
+  }
+  if (request.category === 'guide') {
+    return ['ai-search', '--query', request.query];
+  }
+  return ['keyword-search', '--query', request.query];
 }
 
 function parseFlyAIJSON(stdout) {
