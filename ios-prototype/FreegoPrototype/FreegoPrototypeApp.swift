@@ -3711,8 +3711,11 @@ struct WatchItemDetailSheet: View {
                     }
                 }
 
-                PriceTrendChart(points: item.chartTrendPoints, color: stopToneColor(item.tone))
-                    .frame(height: 132)
+                ScrollView(.horizontal, showsIndicators: item.chartTrendPoints.count > 5) {
+                    PriceTrendChart(points: item.chartTrendPoints, color: stopToneColor(item.tone))
+                        .frame(width: chartContentWidth(for: item.chartTrendPoints), height: 142)
+                }
+                    .frame(height: 142)
                     .padding(16)
                     .background(DS.card)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -3836,6 +3839,11 @@ struct WatchItemDetailSheet: View {
                 }
             }
         }
+    }
+
+    private func chartContentWidth(for points: [WatchTrendPoint]) -> CGFloat {
+        let visiblePointCount = max(points.count, 1)
+        return max(320, CGFloat(visiblePointCount) * 58 + 54)
     }
 }
 
@@ -4009,23 +4017,36 @@ struct PriceTrendChart: View {
             let axisHigh = rawHigh + padding
             let range = max(1, axisHigh - axisLow)
             let labelWidth: CGFloat = 46
+            let rightInset: CGFloat = 30
             let topInset: CGFloat = 18
-            let bottomInset: CGFloat = 30
+            let bottomInset: CGFloat = 42
             let plotRect = CGRect(
                 x: labelWidth,
                 y: topInset,
-                width: max(1, geo.size.width - labelWidth - 4),
+                width: max(1, geo.size.width - labelWidth - rightInset),
                 height: max(1, geo.size.height - topInset - bottomInset)
             )
+            let resolvedDates = normalizedPoints.compactMap { parseChartDate($0.timestamp) }
+            let usesTimeScale = resolvedDates.count == normalizedPoints.count && resolvedDates.first != resolvedDates.last
+            let startTime = resolvedDates.first?.timeIntervalSince1970 ?? 0
+            let endTime = resolvedDates.last?.timeIntervalSince1970 ?? startTime
+            let timeRange = max(1, endTime - startTime)
             let chartPoints = normalizedPoints.enumerated().map { index, point in
                 let xStep = normalizedPoints.count > 1 ? plotRect.width / CGFloat(normalizedPoints.count - 1) : 0
+                let x: CGFloat
+                if usesTimeScale {
+                    let currentTime = resolvedDates[index].timeIntervalSince1970
+                    x = plotRect.minX + CGFloat((currentTime - startTime) / timeRange) * plotRect.width
+                } else {
+                    x = plotRect.minX + CGFloat(index) * xStep
+                }
                 return CGPoint(
-                    x: plotRect.minX + CGFloat(index) * xStep,
+                    x: x,
                     y: yPosition(for: CGFloat(point.price), in: plotRect, low: axisLow, range: range)
                 )
             }
             let yTicks = yTickValues(low: axisLow, high: axisHigh)
-            let xTicks = xTickIndices(count: normalizedPoints.count)
+            let xTicks = Array(normalizedPoints.indices)
 
             ZStack(alignment: .topLeading) {
                 Text("价格")
@@ -4091,14 +4112,11 @@ struct PriceTrendChart: View {
                     Text(formatTimeTick(normalizedPoints[index].timestamp))
                         .font(.system(size: 9, weight: .medium, design: .rounded))
                         .foregroundStyle(DS.ink3)
-                        .frame(width: 56)
-                        .position(x: clampedTickX(point.x, in: plotRect), y: plotRect.maxY + 17)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .frame(width: 52)
+                        .position(x: point.x, y: plotRect.maxY + 22)
                 }
-
-                Text("时间")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(DS.ink3)
-                    .position(x: plotRect.maxX - 10, y: plotRect.maxY + 30)
             }
         }
     }
@@ -4111,16 +4129,6 @@ struct PriceTrendChart: View {
         plotRect.maxY - ((value - low) / range * plotRect.height)
     }
 
-    private func xTickIndices(count: Int) -> [Int] {
-        guard count > 1 else { return [0] }
-        if count == 2 { return [0, 1] }
-        return Array(Set([0, count / 2, count - 1])).sorted()
-    }
-
-    private func clampedTickX(_ x: CGFloat, in plotRect: CGRect) -> CGFloat {
-        min(max(x, plotRect.minX + 24), plotRect.maxX - 24)
-    }
-
     private func formatPriceTick(_ price: CGFloat) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -4130,9 +4138,7 @@ struct PriceTrendChart: View {
     }
 
     private func formatTimeTick(_ timestamp: String) -> String {
-        let isoParser = ISO8601DateFormatter()
-        isoParser.formatOptions = [.withInternetDateTime]
-        if let date = isoParser.date(from: timestamp) {
+        if let date = parseChartDate(timestamp) {
             return chartDateTimeFormatter.string(from: date)
         }
 
@@ -4147,11 +4153,25 @@ struct PriceTrendChart: View {
         return timestamp
     }
 
+    private func parseChartDate(_ timestamp: String) -> Date? {
+        let isoParser = ISO8601DateFormatter()
+        isoParser.formatOptions = [.withInternetDateTime]
+        if let date = isoParser.date(from: timestamp) {
+            return date
+        }
+
+        let dateParser = DateFormatter()
+        dateParser.locale = Locale(identifier: "zh_CN")
+        dateParser.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        dateParser.dateFormat = "yyyy-MM-dd"
+        return dateParser.date(from: timestamp)
+    }
+
     private var chartDateTimeFormatter: DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "M/d HH:mm"
+        formatter.dateFormat = "M/d\nHH:mm"
         return formatter
     }
 

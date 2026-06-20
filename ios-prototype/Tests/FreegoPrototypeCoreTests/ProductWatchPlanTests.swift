@@ -361,6 +361,29 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertEqual(ticketItem.predictionText, "等待 6月22日 20:00 开放预约 · 开售前不建议下单")
     }
 
+    func testWatchDetailTrendUsesOnlyActualQueryTimestampsWithoutSyntheticCadenceTicks() throws {
+        let trip = samplePlanningOutput().trip
+        let plan = WatchPlanBuilder().confirm(
+            WatchPlanBuilder().enableWatch(for: trip, categories: [.transportation]),
+            frequencyTier: .every6h
+        )
+        let flight = try XCTUnwrap(plan.items.first { $0.kind == .flight })
+        var store = ProductV1DomainStore(watchItems: plan.items, trips: [trip])
+        [
+            PricePoint(id: "flight-p1", watchItemID: flight.id, timestamp: "2026-06-17T00:00:00Z", priceCents: 46_000, source: "flyai", collectionMethod: .scheduled),
+            PricePoint(id: "flight-p2", watchItemID: flight.id, timestamp: "2026-06-17T12:00:00Z", priceCents: 45_200, source: "flyai", collectionMethod: .scheduled)
+        ].forEach { store.appendPricePoint($0) }
+
+        let detail = WatchProjectionBuilder().detail(plan: plan, store: store, generatedAt: "2026-06-17T12:10:00Z")
+        let flightItem = try XCTUnwrap(detail.items.first { $0.id == flight.id })
+
+        XCTAssertEqual(flightItem.trendPoints.map(\.timestamp), [
+            "2026-06-17T00:00:00Z",
+            "2026-06-17T12:00:00Z"
+        ])
+        XCTAssertFalse(flightItem.trendPoints.map(\.timestamp).contains("2026-06-17T06:00:00Z"))
+    }
+
     func testPredictionRefreshWritesForecastsBackForEachWatchItemAndReturnsTrendSummary() throws {
         let trip = samplePlanningOutput().trip
         let plan = WatchPlanBuilder().confirm(
