@@ -1,4 +1,4 @@
-# Travelling iOS UI Prototype
+# Freego iOS UI Prototype
 
 Question: Can the existing `ui-design/screens` concepts become a coherent runnable iOS flow in SwiftUI?
 
@@ -24,21 +24,21 @@ The SwiftUI demo implements one representative screen per surface:
 - Journal A
 - Watch A
 
-Run from Xcode using `ios-prototype/TravellingPrototype.xcodeproj`, or build from the terminal with:
+Run from Xcode using `ios-prototype/FreegoPrototype.xcodeproj`, or build from the terminal with:
 
 ```sh
-xcodebuild -project ios-prototype/TravellingPrototype.xcodeproj -scheme TravellingPrototype -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/travelling-ios-prototype build
+xcodebuild -project ios-prototype/FreegoPrototype.xcodeproj -scheme FreegoPrototype -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/freego-ios-prototype build
 ```
 
 Verdict placeholder: keep/edit/delete after reviewing the flow on-device.
 
 ## Productization Step
 
-The prototype now has a small tested core in `Sources/TravellingPrototypeCore`:
+The prototype now has a small tested core in `Sources/FreegoPrototypeCore`:
 
 - bottom navigation structure
 - editable Day 3 itinerary state
 - trip-adjustment adoption behavior
 - structured adjustment memory events
 
-The sample memory event lives at `Sources/TravellingPrototypeCore/Fixtures/adjustment-memory.sample.json` so future agents can inspect the shape before any real persistence layer exists.
+The sample memory event lives at `Sources/FreegoPrototypeCore/Fixtures/adjustment-memory.sample.json` so future agents can inspect the shape before any real persistence layer exists.

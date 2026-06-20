@@ -2,22 +2,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "TravellingPrototype",
+    name: "FreegoPrototype",
     platforms: [
         .macOS(.v14),
         .iOS(.v17)
     ],
     products: [
-        .library(name: "TravellingPrototypeCore", targets: ["TravellingPrototypeCore"])
+        .library(name: "FreegoPrototypeCore", targets: ["FreegoPrototypeCore"])
     ],
     targets: [
         .target(
-            name: "TravellingPrototypeCore",
+            name: "FreegoPrototypeCore",
             resources: [.process("Fixtures")]
         ),
         .testTarget(
-            name: "TravellingPrototypeCoreTests",
-            dependencies: ["TravellingPrototypeCore"]
+            name: "FreegoPrototypeCoreTests",
+            dependencies: ["FreegoPrototypeCore"]
         )
     ]
 )
