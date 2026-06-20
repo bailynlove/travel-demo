@@ -68,6 +68,17 @@ final class ProductThemeAndModeTests: XCTestCase {
         XCTAssertEqual(PlanningMode.quick.thinkMode, .nonThinking)
     }
 
+    /// #109 — generated plans enter the user-facing assistant through 快速模式 by
+    /// default, while 深度搜索 remains available to code/tests but hidden from UI.
+    func testFastModeIsDefaultAndDeepSearchSwitcherIsHidden() {
+        let presentation = PlanningModePresentation.fastDefault
+
+        XCTAssertEqual(presentation.defaultMode, .quick)
+        XCTAssertEqual(presentation.visibleModes, [.quick])
+        XCTAssertFalse(presentation.showsModeSwitcher)
+        XCTAssertTrue(PlanningMode.allCases.contains(.deep), "deep mode remains available for tests/future code")
+    }
+
     func testQuickModeUsesFewerModelCallsThanDeep() async {
         let deep = ScriptedLLMEngine(responses: Array(repeating: "x", count: 6))
         _ = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: deep, mode: .deep)

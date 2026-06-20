@@ -31,6 +31,19 @@ actor CannedLLMEngine: LLMEngine {
         let text: String
         if prompt.system.contains("主题标签") {
             text = "自然风光,美食探店,历史古迹,摄影出片,温泉康养,夜景漫步,町屋咖啡"
+        } else if prompt.system.contains("拆解成需要搜索的项目") {
+            text = """
+            ```json
+            {
+              "searchTasks": [
+                { "query": "京都 清水寺 错峰 慢游", "destination": "京都", "category": "poi", "limit": 3 },
+                { "query": "京都 伏见稻荷 日落 路线", "destination": "京都", "category": "poi", "limit": 3 }
+              ]
+            }
+            ```
+            """
+        } else if prompt.system.contains("阅读结构化搜索结果") {
+            text = "攻略摘要：建议清晨先到清水寺错峰，午后留给东山街巷慢走，傍晚再去伏见稻荷看光线变化。"
         } else if mode == .thinking || prompt.system.contains("快速规划要点") {
             // Planning path (#101): emit a valid structured album so the success
             // path is exercised in the simulator instead of a parse failure.
@@ -61,7 +74,7 @@ actor CannedLLMEngine: LLMEngine {
             text = "建议保留核心打卡点、压缩用餐时间，约省 1.5 小时。（端侧快速模式）"
         }
         if let onToken { for character in text { onToken(String(character)) } }
-        return LLMResponse(text: text, toolCalls: [])
+        return LLMResponse(text: text, toolCalls: [], metrics: LLMResponseMetrics(prefillTokensPerSecond: 120, decodeTokensPerSecond: 40))
     }
 }
 
@@ -83,7 +96,7 @@ struct PrototypeRoot: View {
     @State private var shellState = InteractionShellState()
     @State private var productStore: ProductStore
     @State private var planningForm = CreatePlanningForm(catalog: ProductDataStore.bundled.createCatalog)
-    @State private var planningMode: PlanningMode = .deep
+    @State private var planningMode: PlanningMode = PlanningModePresentation.fastDefault.defaultMode
     @State private var conversationStore: ConversationStore
     @State private var isConversationPresented = false
     @State private var presentedAlbumTrip: TripNowTrip?
@@ -95,7 +108,11 @@ struct PrototypeRoot: View {
         let repo = (try? SwiftDataTripRepository()) ?? (try! SwiftDataTripRepository(inMemory: true))
         self.repository = repo
         _productStore = State(initialValue: ProductStore(repository: repo))
-        _conversationStore = State(initialValue: ConversationStore(engine: resolvedEngine, repository: repo))
+        _conversationStore = State(initialValue: ConversationStore(
+            engine: resolvedEngine,
+            repository: repo,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: BackendSearchSkillProxyClient())
+        ))
     }
 
     private func openChat() -> ConversationSession {
@@ -111,7 +128,7 @@ struct PrototypeRoot: View {
 
     private func generateTripViaChat() {
         let request = planningForm.planningRequest()
-        let mode = planningMode
+        let mode = PlanningModePresentation.fastDefault.defaultMode
         // #96: each 生成规划 opens a brand-new conversation session.
         isConversationPresented = true
         let conversationStore = self.conversationStore
@@ -1301,6 +1318,7 @@ struct SourceCard: View {
 struct MeSidebarOverlay: View {
     let onClose: () -> Void
     let onOpenTripLibrary: () -> Void
+    @AppStorage("developerMode") private var developerMode = false
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -1348,6 +1366,9 @@ struct MeSidebarOverlay: View {
                     SidebarRow(icon: "sparkles", label: "模型记忆", value: "已记录 1 条")
                     SidebarRow(icon: "slider.horizontal.3", label: "旅行偏好", value: "适中")
                     SidebarRow(icon: "bell", label: "通知与盯盘", value: "3 项")
+                    // #104 — developer mode toggle (persisted). Shows PP/TG speed on
+                    // the create page and under each assistant reply.
+                    SidebarToggleRow(icon: "hammer", label: "开发者模式", isOn: $developerMode)
                 }
 
                 Spacer()
@@ -1427,6 +1448,39 @@ struct SidebarRow: View {
             Text(value)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(DS.ink3)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(DS.hairline)
+                .frame(height: 1)
+                .padding(.leading, 57)
+        }
+    }
+}
+
+/// #104 — a sidebar row with a toggle (used for the developer-mode switch).
+struct SidebarToggleRow: View {
+    let icon: String
+    let label: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(DS.brandDeep)
+                .frame(width: 32, height: 32)
+                .background(DS.brandTint)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(label)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(DS.ink)
+            Spacer()
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .tint(DS.brand)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
@@ -1624,7 +1678,7 @@ struct ChatDock: View {
         isBusy = true
         Task {
             let full = await QuickAssistConversation().reply(to: text, engine: engine)
-            reply = full
+            reply = full.text
             isBusy = false
         }
     }
@@ -2201,9 +2255,12 @@ struct CreateScreen: View {
     var onOpenChat: () -> Void = {}
 
     @State private var loadingThemes = false
+    @State private var themeMetrics: LLMResponseMetrics?
+    @AppStorage("developerMode") private var developerMode = false
     @State private var themeRefreshState = CreateThemeOptionsRefreshState()
     @State private var activeLocationPicker: CreateLocationPickerMode?
     @State private var isPresentingDateRangePicker = false
+    private let modePresentation = PlanningModePresentation.fastDefault
 
     private static let transportIcons = ["飞机": "airplane", "轨道": "tram", "水路": "sailboat", "公路": "car", "推荐": "sparkles"]
     private static let stayIcons = ["酒店": "bed.double", "民宿": "house", "推荐": "sparkles"]
@@ -2228,7 +2285,9 @@ struct CreateScreen: View {
                     RouteCard(form: form) { mode in
                         activeLocationPicker = mode
                     }
-                    modeToggle
+                    if modePresentation.showsModeSwitcher {
+                        modeToggle
+                    }
                     VStack(alignment: .leading, spacing: 14) {
                         sectionHeader("节奏", "\(form.pacePercent)%")
                         PaceSlider(
@@ -2243,7 +2302,18 @@ struct CreateScreen: View {
                     durationCard
                     // 主题（多选，推荐在首，目的地驱动）
                     VStack(alignment: .leading, spacing: 12) {
-                        sectionHeader("主题", loadingThemes ? "生成中…" : "多选")
+                        HStack {
+                            SectionLabel("主题")
+                            Spacer()
+                            Text(loadingThemes ? "生成中…" : "多选")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(DS.ink3)
+                            if developerMode, let footer = themeMetrics?.footerText(developerModeEnabled: true) {
+                                Text("· \(footer)")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(DS.ink3)
+                            }
+                        }
                         FlowLayout(items: form.themeOptions) { theme in
                             Button { form.toggleTheme(theme) } label: {
                                 Chip(title: theme, active: form.isThemeSelected(theme), icon: theme == CreatePlanningForm.recommended ? "sparkles" : nil)
@@ -2309,7 +2379,7 @@ struct CreateScreen: View {
     // 快速模式 / 深度搜索 切换
     private var modeToggle: some View {
         HStack(spacing: 0) {
-            ForEach([PlanningMode.quick, PlanningMode.deep], id: \.self) { option in
+            ForEach(modePresentation.visibleModes, id: \.self) { option in
                 let active = mode == option
                 Button { mode = option } label: {
                     Text(option == .quick ? "快速模式" : "深度搜索")
@@ -2412,14 +2482,15 @@ struct CreateScreen: View {
     private func loadThemes() async {
         guard themeRefreshState.beginLoadingIfNeeded(for: form) else { return }
         loadingThemes = true
-        let themes = await ThemeOptionGenerator().themes(
+        let result = await ThemeOptionGenerator().themesWithMetrics(
             for: form.planningRequest(),
             transport: form.selectedTransport,
             stay: form.selectedStay,
             engine: engine
         )
         guard !Task.isCancelled else { return }
-        form.setThemeOptions(themes)
+        form.setThemeOptions(result.themes)
+        themeMetrics = result.metrics
         loadingThemes = false
     }
 }
@@ -3892,16 +3963,24 @@ struct ConversationPage: View {
                         .submitLabel(.send)
                         .onSubmit(send)
                         .focused($isComposerFocused)
-                    Button(action: send) {
-                        Image(systemName: session.isBusy ? "ellipsis" : "arrow.up")
+                        .disabled(session.isBusy)
+                    // #103: while generating, the send button becomes a stop button.
+                    Button {
+                        if session.isBusy {
+                            session.stop()
+                        } else {
+                            send()
+                        }
+                    } label: {
+                        Image(systemName: session.isBusy ? "stop.fill" : "arrow.up")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 40, height: 40)
-                            .background(DS.brand)
+                            .background(session.isBusy ? DS.ink2 : DS.brand)
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(session.isBusy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(session.isBusy ? !session.canStop : input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -3947,6 +4026,7 @@ struct ConversationBubble: View {
     let message: ConversationSession.Message
     let onToggleThinking: () -> Void
     let onOpenAlbum: (TripNowTrip) -> Void
+    @AppStorage("developerMode") private var developerMode = false
 
     var body: some View {
         HStack {
@@ -3969,6 +4049,12 @@ struct ConversationBubble: View {
                         ConversationAlbumCard(album: album) {
                             onOpenAlbum(album.trip)
                         }
+                    }
+                    // #104 — developer-mode PP/TG footer under the model's reply.
+                    if let footer = message.metrics?.footerText(developerModeEnabled: developerMode) {
+                        Text(footer)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(DS.ink3)
                     }
                 }
             }

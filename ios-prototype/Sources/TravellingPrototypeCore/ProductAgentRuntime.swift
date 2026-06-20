@@ -101,13 +101,37 @@ public struct ToolSpec: Codable, Equatable, Sendable {
     }
 }
 
+/// End-to-end throughput of one engine turn (#104). PP = prefill (prompt
+/// processing) tokens/s; TG = decode (token generation) tokens/s. Reported by the
+/// engine and shown under developer mode.
+public struct LLMResponseMetrics: Codable, Equatable, Sendable {
+    public let prefillTokensPerSecond: Double
+    public let decodeTokensPerSecond: Double
+
+    public init(prefillTokensPerSecond: Double, decodeTokensPerSecond: Double) {
+        self.prefillTokensPerSecond = prefillTokensPerSecond
+        self.decodeTokensPerSecond = decodeTokensPerSecond
+    }
+
+    /// #104 — the one-line footer shown under a reply when developer mode is on.
+    /// Nil when the toggle is off so the UI renders nothing.
+    public func footerText(developerModeEnabled: Bool) -> String? {
+        guard developerModeEnabled else { return nil }
+        let pp = Int(prefillTokensPerSecond.rounded())
+        let tg = Int(decodeTokensPerSecond.rounded())
+        return "PP \(pp) · TG \(tg) tok/s"
+    }
+}
+
 public struct LLMResponse: Codable, Equatable, Sendable {
     public let text: String
     public let toolCalls: [String]
+    public let metrics: LLMResponseMetrics?
 
-    public init(text: String, toolCalls: [String]) {
+    public init(text: String, toolCalls: [String], metrics: LLMResponseMetrics? = nil) {
         self.text = text
         self.toolCalls = toolCalls
+        self.metrics = metrics
     }
 }
 
@@ -411,7 +435,7 @@ public struct QuickAssistConversation: Sendable {
         to input: String,
         engine: any LLMEngine,
         onToken: (@Sendable (String) -> Void)? = nil
-    ) async -> String {
+    ) async -> (text: String, metrics: LLMResponseMetrics?) {
         let skill = Skill.quickAssist(maxSteps: 3)
         let prompt = Prompt(
             system: "\(skill.systemPromptTemplate)\n用户：\(input)",
@@ -423,7 +447,7 @@ public struct QuickAssistConversation: Sendable {
             tools: skill.allowedTools.map(ToolSpec.init(name:)),
             onToken: onToken
         )
-        return response.text
+        return (response.text, response.metrics)
     }
 }
 
@@ -725,6 +749,8 @@ public final class ConversationSession {
         /// The conversation keeps the model's text and surfaces a retry state
         /// instead of claiming success.
         public var generationError: String?
+        /// #104 — engine PP/TG throughput for this turn, shown under developer mode.
+        public var metrics: LLMResponseMetrics?
 
         public init(
             id: Int,
@@ -734,7 +760,8 @@ public final class ConversationSession {
             isThinkingCollapsed: Bool = true,
             firstTokenLatencyMilliseconds: Int? = nil,
             album: TravelPlanAlbum? = nil,
-            generationError: String? = nil
+            generationError: String? = nil,
+            metrics: LLMResponseMetrics? = nil
         ) {
             self.id = id
             self.role = role
@@ -744,7 +771,13 @@ public final class ConversationSession {
             self.firstTokenLatencyMilliseconds = firstTokenLatencyMilliseconds
             self.album = album
             self.generationError = generationError
+            self.metrics = metrics
         }
+    }
+
+    private enum PlanningStreamEvent: Sendable {
+        case thinking(String)
+        case visibleText(String)
     }
 
     public let id: UUID
@@ -754,10 +787,44 @@ public final class ConversationSession {
     public private(set) var updatedAt: Date
 
     private let engine: any LLMEngine
+    private let fastPlanningLoop: FastPlanningAgentLoop
+    /// #103 — each generation gets an id so a stopped, slow-to-return engine
+    /// cannot affect a later turn.
+    private var activeGenerationID: UUID?
+    private var activeAssistantIndex: Int?
+    private var stoppedGenerationIDs: Set<UUID> = []
+    private var activeCancelGeneration: (() -> Void)?
 
-    public init(id: UUID = UUID(), engine: any LLMEngine, messages: [Message] = [], mode: PlanningMode = .quick) {
+    /// #103 — a stop button is available exactly while a generation is in flight.
+    public var canStop: Bool { isBusy && activeGenerationID != nil }
+
+    /// #103 — requests cancellation of the in-flight generation. The streaming
+    /// loop stops appending tokens at the next chunk, the bubble keeps whatever
+    /// text was already streamed, no album is saved, and busy clears.
+    public func stop() {
+        guard isBusy, let generationID = activeGenerationID else { return }
+        stoppedGenerationIDs.insert(generationID)
+        activeCancelGeneration?()
+        activeCancelGeneration = nil
+        if let activeAssistantIndex {
+            markStoppedAssistant(at: activeAssistantIndex)
+        }
+        activeGenerationID = nil
+        activeAssistantIndex = nil
+        noteActivity()
+        isBusy = false
+    }
+
+    public init(
+        id: UUID = UUID(),
+        engine: any LLMEngine,
+        messages: [Message] = [],
+        mode: PlanningMode = .quick,
+        fastPlanningLoop: FastPlanningAgentLoop = FastPlanningAgentLoop()
+    ) {
         self.id = id
         self.engine = engine
+        self.fastPlanningLoop = fastPlanningLoop
         self.messages = messages
         self.mode = mode
         self.updatedAt = Date()
@@ -768,32 +835,49 @@ public final class ConversationSession {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isBusy else { return }
 
+        let generationID = UUID()
         noteActivity()
         messages.append(Message(id: messages.count, role: .user, text: trimmed))
         let assistantIndex = messages.count
         messages.append(Message(id: assistantIndex, role: .assistant, text: ""))
+        activeGenerationID = generationID
+        activeAssistantIndex = assistantIndex
         isBusy = true
 
         let (tokens, continuation) = AsyncStream<String>.makeStream()
         let generation = Task {
-            let full = await QuickAssistConversation().reply(
+            let result = await QuickAssistConversation().reply(
                 to: trimmed,
                 engine: engine,
                 onToken: { continuation.yield($0) }
             )
             continuation.finish()
-            return full
+            return result
+        }
+        activeCancelGeneration = {
+            generation.cancel()
+            continuation.finish()
         }
 
         for await chunk in tokens {
+            if isStopped(generationID) { break }
             messages[assistantIndex].text += chunk   // main actor, in order
         }
+
+        if isStopped(generationID) {
+            // #103: cancel, keep the partial text, surface a terminated state, no save.
+            finishStoppedGeneration(generationID, assistantIndex: assistantIndex)
+            return
+        }
+
         // Reconcile with the full text (covers engines that don't stream).
-        let parsed = AssistantReplyParser.parse(await generation.value)
+        let result = await generation.value
+        let parsed = AssistantReplyParser.parse(result.text)
         messages[assistantIndex].text = parsed.markdownText
         messages[assistantIndex].album = parsed.album
+        messages[assistantIndex].metrics = result.metrics
         noteActivity()
-        isBusy = false
+        clearCompletedGeneration(generationID)
     }
 
     public func toggleThinking(forMessageID id: Int) {
@@ -812,6 +896,7 @@ public final class ConversationSession {
     ) async {
         guard !isBusy else { return }
 
+        let generationID = UUID()
         self.mode = mode
         noteActivity()
         let userText = Self.planningPrompt(for: request)
@@ -823,36 +908,64 @@ public final class ConversationSession {
             text: "",
             thinkingText: mode == .deep ? Self.preFirstTokenStatusText : ""
         ))
+        activeGenerationID = generationID
+        activeAssistantIndex = assistantIndex
         isBusy = true
         let generationStartedAt = Date()
         var hasReceivedFirstToken = false
 
-        let (tokens, continuation) = AsyncStream<String>.makeStream()
+        let (tokens, continuation) = AsyncStream<PlanningStreamEvent>.makeStream()
         let generation = Task {
-            let output = await DeepResearchPlanner().plan(
-                request: request,
-                engine: engine,
-                mode: mode,
-                onToken: { continuation.yield($0) }
-            )
+            let output: PlanningOutcome
+            switch mode {
+            case .quick:
+                output = await fastPlanningLoop.run(
+                    request: request,
+                    engine: engine,
+                    onProgress: { continuation.yield(.thinking("\($0.text)\n")) },
+                    onGuideSummary: { continuation.yield(.visibleText($0)) }
+                )
+            case .deep:
+                output = await DeepResearchPlanner().plan(
+                    request: request,
+                    engine: engine,
+                    mode: mode,
+                    onToken: { continuation.yield(.thinking($0)) }
+                )
+            }
             continuation.finish()
             return output
         }
+        activeCancelGeneration = {
+            generation.cancel()
+            continuation.finish()
+        }
 
-        for await chunk in tokens {
-            if mode == .deep {
+        for await event in tokens {
+            if isStopped(generationID) { break }
+            switch event {
+            case .thinking(let chunk):
                 if !hasReceivedFirstToken {
                     hasReceivedFirstToken = true
                     messages[assistantIndex].firstTokenLatencyMilliseconds = max(
                         0,
                         Int(Date().timeIntervalSince(generationStartedAt) * 1000)
                     )
-                    messages[assistantIndex].thinkingText = ""
+                    if mode == .deep {
+                        messages[assistantIndex].thinkingText = ""
+                    }
                 }
                 messages[assistantIndex].thinkingText += chunk
-            } else {
+            case .visibleText(let chunk):
                 messages[assistantIndex].text += chunk
             }
+        }
+
+        if isStopped(generationID) {
+            // #103: cancel, keep the partial text/thinking, surface a terminated
+            // state, and do NOT persist an album.
+            finishStoppedGeneration(generationID, assistantIndex: assistantIndex)
+            return
         }
 
         let outcome = await generation.value
@@ -865,13 +978,25 @@ public final class ConversationSession {
         let streamedText = mode == .deep ? messages[assistantIndex].thinkingText : messages[assistantIndex].text
 
         switch outcome {
-        case .success(let output):
+        case .success(let output, let metrics):
             let advice = if streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 output.guideCards.first?.tips ?? "已生成新行程。"
             } else {
                 streamedText
             }
             let album = TravelPlanAlbum(output: output)
+            do {
+                try store.commit(output)
+            } catch {
+                let failureMessage = "保存旅行专辑失败，请重新生成或重试。"
+                messages[assistantIndex].album = nil
+                messages[assistantIndex].generationError = failureMessage
+                messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(advice)"
+                messages[assistantIndex].metrics = metrics
+                noteActivity()
+                clearCompletedGeneration(generationID)
+                return
+            }
             let finalAdvice = "已生成旅行计划专辑。\n\n核心建议：\(advice)"
             let mergedReply: String
             if let fence = AssistantReplyParser.encodeAlbumFence(album) {
@@ -883,20 +1008,28 @@ public final class ConversationSession {
             messages[assistantIndex].text = parsed.markdownText
             messages[assistantIndex].album = parsed.album
             messages[assistantIndex].generationError = nil
-            _ = store.ingest(output)
-        case .parseFailure(_, let reason):
+            messages[assistantIndex].metrics = metrics
+        case .parseFailure(let rawResearch, let reason, let metrics):
             // #101: keep the model's text, surface an explicit retry state, and do
             // NOT persist a fixed-template album.
             let failureMessage = reason.displayMessage + "请重新生成或重试。"
-            let modelText = streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "模型未返回可解析内容。"
-                : streamedText
+            let streamedFailureText = streamedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawFailureText = rawResearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let modelText: String
+            if streamedFailureText.isEmpty {
+                modelText = rawFailureText.isEmpty ? "模型未返回可解析内容。" : rawFailureText
+            } else if rawFailureText.isEmpty || streamedFailureText.contains(rawFailureText) {
+                modelText = streamedFailureText
+            } else {
+                modelText = "\(streamedFailureText)\n\(rawFailureText)"
+            }
             messages[assistantIndex].album = nil
             messages[assistantIndex].generationError = failureMessage
             messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(modelText)"
+            messages[assistantIndex].metrics = metrics
         }
         noteActivity()
-        isBusy = false
+        clearCompletedGeneration(generationID)
     }
 
     public var displayTitle: String {
@@ -923,6 +1056,39 @@ public final class ConversationSession {
     }
 
     private static let preFirstTokenStatusText = "正在准备上下文，马上开始中文研究。"
+
+    private func isStopped(_ generationID: UUID) -> Bool {
+        stoppedGenerationIDs.contains(generationID)
+    }
+
+    private func markStoppedAssistant(at index: Int) {
+        guard messages.indices.contains(index) else { return }
+        messages[index].album = nil
+        messages[index].generationError = "生成已终止。"
+    }
+
+    private func finishStoppedGeneration(_ generationID: UUID, assistantIndex: Int) {
+        markStoppedAssistant(at: assistantIndex)
+        stoppedGenerationIDs.remove(generationID)
+        if activeGenerationID == generationID {
+            clearActiveGeneration()
+            isBusy = false
+        }
+        noteActivity()
+    }
+
+    private func clearCompletedGeneration(_ generationID: UUID) {
+        if activeGenerationID == generationID {
+            clearActiveGeneration()
+            isBusy = false
+        }
+    }
+
+    private func clearActiveGeneration() {
+        activeGenerationID = nil
+        activeAssistantIndex = nil
+        activeCancelGeneration = nil
+    }
 
     private static func displayableChineseThinking(from raw: String, request: PlanningRequest) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -957,10 +1123,16 @@ public final class ConversationStore {
 
     private let engine: any LLMEngine
     private let repository: SwiftDataTripRepository?
+    private let fastPlanningLoop: FastPlanningAgentLoop
 
-    public init(engine: any LLMEngine, repository: SwiftDataTripRepository? = nil) {
+    public init(
+        engine: any LLMEngine,
+        repository: SwiftDataTripRepository? = nil,
+        fastPlanningLoop: FastPlanningAgentLoop = FastPlanningAgentLoop()
+    ) {
         self.engine = engine
         self.repository = repository
+        self.fastPlanningLoop = fastPlanningLoop
         if let repository {
             sessions = (try? repository.loadConversationSessions(engine: engine)) ?? []
             currentSessionID = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.id
@@ -1005,7 +1177,7 @@ public final class ConversationStore {
 
     @discardableResult
     public func startNewSession() -> ConversationSession {
-        let session = ConversationSession(engine: engine)
+        let session = ConversationSession(engine: engine, fastPlanningLoop: fastPlanningLoop)
         sessions.append(session)
         currentSessionID = session.id
         return session

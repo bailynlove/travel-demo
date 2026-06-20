@@ -5,6 +5,7 @@ import { createProviderRegistry } from './providers.mjs';
 import { createApnsGateway } from './apns.mjs';
 import { runSchedulerTick } from './scheduler.mjs';
 import { handleSyncRequest } from './syncApi.mjs';
+import { createConfiguredSearchProvider, handleSearchSkillRequest } from './searchSkillProxy.mjs';
 
 /**
  * Composition root for the thin no-LLM backend (ADR-0002). Wires the proxy
@@ -15,6 +16,9 @@ export function createServer({
   watchItems = demoWatchItems(),
   keys = { fliggy: 'DEMO', qunar: 'DEMO', meituan: 'DEMO' },
   fetchQuote = demoFetchQuote(),
+  searchEnv = process.env,
+  fetchSearch,
+  searchProvider = createConfiguredSearchProvider({ env: searchEnv, fetchSearch }),
   sender = async (payload) => console.log('[APNs]', JSON.stringify(payload.aps.alert)),
   clock = () => new Date().toISOString()
 } = {}) {
@@ -45,6 +49,10 @@ export function createServer({
         const result = await tick();
         return json(res, 200, { collected: result.collected.length, pushes: result.pushes });
       }
+      if (req.method === 'POST' && url.pathname === '/search') {
+        const out = await handleSearchSkillRequest({ provider: searchProvider }, await readJSONBody(req));
+        return json(res, out.status, out.body);
+      }
       json(res, 404, { error: 'not found' });
     } catch (err) {
       json(res, 500, { error: String(err?.message ?? err) });
@@ -52,6 +60,13 @@ export function createServer({
   });
 
   return { server, tick, syncStore };
+}
+
+async function readJSONBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 function json(res, status, body) {

@@ -699,6 +699,35 @@ public struct TripNowStop: Codable, Equatable, Identifiable, Sendable {
         self.isVerified = isVerified
         self.incomingLeg = incomingLeg
     }
+
+    // #102 — explainable degradation: when the model's album JSON omits optional
+    // stop fields (time / duration / meta / flags), fill explainable defaults so
+    // the album still decodes and saves instead of failing or substituting a whole
+    // template trip. Required fields (id / kind / name / tone) must still be present.
+    private enum CodingKeys: String, CodingKey {
+        case id, time, kind, name, duration, tone, meta, isWatched, isVerified, incomingLeg
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func nonEmpty(_ key: CodingKeys, default fallback: String) throws -> String {
+            let value = try c.decodeIfPresent(String.self, forKey: key)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (value?.isEmpty == false) ? value! : fallback
+        }
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            time: try nonEmpty(.time, default: "09:00"),
+            kind: try c.decode(StopKind.self, forKey: .kind),
+            name: try c.decode(String.self, forKey: .name),
+            duration: try nonEmpty(.duration, default: "60m"),
+            tone: (try? c.decode(StopTone.self, forKey: .tone)) ?? .terra,
+            meta: try nonEmpty(.meta, default: "建议错峰"),
+            isWatched: try c.decodeIfPresent(Bool.self, forKey: .isWatched) ?? false,
+            isVerified: try c.decodeIfPresent(Bool.self, forKey: .isVerified) ?? false,
+            incomingLeg: try c.decodeIfPresent(TripNowTransitLeg.self, forKey: .incomingLeg)
+        )
+    }
 }
 
 public struct TripNowDay: Codable, Equatable, Identifiable, Sendable {

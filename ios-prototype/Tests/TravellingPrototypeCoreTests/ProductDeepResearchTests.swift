@@ -11,7 +11,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        if case .parseFailure(_, let reason) = outcome {
+        if case .parseFailure(_, let reason, _) = outcome {
             XCTAssertEqual(reason, .noAlbumFence)
         } else {
             XCTFail("prose without an album must be a parse failure, not a template trip")
@@ -42,6 +42,107 @@ final class ProductDeepResearchTests: XCTestCase {
         _ = await store.generate(from: ProductStore.defaultRequest, using: engine)
 
         XCTAssertEqual(store.trips.count, 0, "a parse failure must not persist a template trip")
+    }
+
+    // MARK: #102 — the planning path asks the model for a structured album
+
+    /// #102 — the final workflow node must instruct the model to emit a fenced
+    /// `json` album, otherwise a real engine returns prose and nothing is saved
+    /// (the #92 regression).
+    func testPlanningFinalNodeRequestsStructuredAlbumJSONOutput() async {
+        let reply = "```json\n\(albumJSON(title: "大阪 · 京都", city: "大阪"))\n```"
+        let engine = ScriptedLLMEngine(responses: ["q", "e", reply])
+
+        _ = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
+
+        let prompts = await engine.prompts
+        XCTAssertEqual(prompts.count, 3, "guide-collect workflow has 3 nodes")
+        let finalPrompt = prompts.last!
+        XCTAssertTrue(finalPrompt.system.contains("```json"), "the final node must instruct the model to emit a fenced json album")
+        XCTAssertTrue(finalPrompt.system.contains("专辑"), "the final node must name the structured album output")
+    }
+
+    /// #102 — the quick planning path also requests a structured album.
+    func testQuickPlanningPathRequestsStructuredAlbumJSONOutput() async {
+        let reply = "```json\n\(albumJSON(title: "大阪 · 京都", city: "大阪"))\n```"
+        let engine = ScriptedLLMEngine(responses: [reply])
+
+        _ = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine, mode: .quick)
+
+        let prompts = await engine.prompts
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].system.contains("```json"))
+        XCTAssertTrue(prompts[0].system.contains("专辑"))
+    }
+
+    /// #102 — explainable degradation: when the model returns a valid album whose
+    /// stops are missing optional fields (no time / duration), the turn still
+    /// succeeds and the gaps are filled with explainable defaults rather than
+    /// failing or substituting the whole template.
+    func testAlbumWithMissingOptionalStopFieldsDegradesExplainably() async throws {
+        let thinAlbum = """
+        {
+          "title": "金泽慢旅",
+          "destinations": ["金泽"],
+          "dayCount": 1,
+          "cover": { "title": "金泽慢旅", "subtitle": "金泽 1 天", "themeColorToken": "kansaiEarlySummerCover" },
+          "keySuggestions": [],
+          "trip": {
+            "title": "金泽慢旅", "subtitle": "金泽 1 天", "todayIndex": 0,
+            "albumThemeColorToken": "kansaiEarlySummerCover",
+            "days": [
+              { "id": 0, "city": "金泽", "theme": "抵达", "tone": "terra",
+                "stops": [ { "id": "stop-a", "kind": "景点", "name": "兼六园", "tone": "terra" } ] }
+            ]
+          }
+        }
+        """
+        let reply = "研究：金泽一日。\n```json\n\(thinAlbum)\n```"
+        let engine = ScriptedLLMEngine(responses: ["q", "e", reply])
+
+        let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
+
+        guard case .success(let output, _) = outcome else {
+            return XCTFail("a valid album with missing optional fields must degrade, not fail")
+        }
+        XCTAssertEqual(output.trip.title, "金泽慢旅")
+        let stop = try XCTUnwrap(output.trip.days.first?.stops.first)
+        XCTAssertEqual(stop.place.name, "兼六园", "the model's stop is kept")
+        XCTAssertFalse(stop.plannedStart.isEmpty, "missing time is filled with an explainable default")
+        XCTAssertGreaterThan(stop.plannedDurationMin, 0, "missing duration is filled with an explainable default")
+    }
+
+    /// #102 — degradation stays explainable: the model's title/city/win content is
+    /// preserved; only gaps are filled. Different thin albums still produce
+    /// different outputs (satisfies #92).
+    func testDifferentThinAlbumsProduceDifferentOutputs() async {
+        func thinAlbum(title: String, city: String, stopName: String) -> String {
+            """
+            {
+              "title": "\(title)", "destinations": ["\(city)"], "dayCount": 1,
+              "cover": { "title": "\(title)", "subtitle": "\(city) 1 天", "themeColorToken": "kansaiEarlySummerCover" },
+              "keySuggestions": [],
+              "trip": { "title": "\(title)", "subtitle": "\(city) 1 天", "todayIndex": 0,
+                "albumThemeColorToken": "kansaiEarlySummerCover",
+                "days": [ { "id": 0, "city": "\(city)", "theme": "抵达", "tone": "terra",
+                  "stops": [ { "id": "stop-a", "kind": "景点", "name": "\(stopName)", "tone": "terra" } ] } ] }
+            }
+            """
+        }
+        let a = await DeepResearchPlanner().plan(
+            request: ProductStore.defaultRequest,
+            engine: ScriptedLLMEngine(responses: ["q", "e", "```json\n\(thinAlbum(title: "金泽慢旅", city: "金泽", stopName: "兼六园"))\n```"])
+        )
+        let b = await DeepResearchPlanner().plan(
+            request: ProductStore.defaultRequest,
+            engine: ScriptedLLMEngine(responses: ["q", "e", "```json\n\(thinAlbum(title: "高野山静修", city: "高野山", stopName: "金刚峰寺"))\n```"])
+        )
+
+        guard case .success(let outA, _) = a, case .success(let outB, _) = b else {
+            return XCTFail("both thin albums must degrade to success")
+        }
+        XCTAssertNotEqual(outA.trip.title, outB.trip.title)
+        XCTAssertNotEqual(outA.trip.days.first?.stops.first?.place.name, outB.trip.days.first?.stops.first?.place.name)
     }
 
     /// #100 — the planning path lifts the model output token ceiling ~10x so the
@@ -101,7 +202,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        guard case .success(let output) = outcome else {
+        guard case .success(let output, _) = outcome else {
             return XCTFail("a valid model album must produce a success outcome")
         }
         XCTAssertEqual(output.trip.title, "金泽慢旅")
@@ -117,7 +218,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        guard case .parseFailure(let raw, let reason) = outcome else {
+        guard case .parseFailure(let raw, let reason, _) = outcome else {
             return XCTFail("truncated album JSON must not fall back to the template trip")
         }
         XCTAssertEqual(reason, .truncatedJSON)
@@ -131,7 +232,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        guard case .parseFailure(_, let reason) = outcome else {
+        guard case .parseFailure(_, let reason, _) = outcome else {
             return XCTFail("an unclosed album fence must not fall back to the template trip")
         }
         XCTAssertEqual(reason, .incompleteFence)
@@ -143,7 +244,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        guard case .parseFailure(_, let reason) = outcome else {
+        guard case .parseFailure(_, let reason, _) = outcome else {
             return XCTFail("prose without an album must not fall back to the template trip")
         }
         XCTAssertEqual(reason, .noAlbumFence)
@@ -157,7 +258,7 @@ final class ProductDeepResearchTests: XCTestCase {
 
         let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
 
-        guard case .parseFailure(_, let reason) = outcome else {
+        guard case .parseFailure(_, let reason, _) = outcome else {
             return XCTFail("an album with no days must not fall back to the template trip")
         }
         XCTAssertEqual(reason, .incompleteAlbum)
@@ -175,7 +276,7 @@ final class ProductDeepResearchTests: XCTestCase {
             engine: ScriptedLLMEngine(responses: ["q", "e", "```json\n\(albumJSON(title: "高野山静修", city: "高野山"))\n```"])
         )
 
-        guard case .success(let outA) = a, case .success(let outB) = b else {
+        guard case .success(let outA, _) = a, case .success(let outB, _) = b else {
             return XCTFail("both valid albums must succeed")
         }
         XCTAssertNotEqual(outA.trip.title, outB.trip.title)

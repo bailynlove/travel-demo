@@ -83,6 +83,21 @@ final class ProductSwiftDataTests: XCTestCase {
         XCTAssertEqual(try repo.watchItems(tripID: output.trip.id).map(\.kind), [.flight, .lodging, .ticket])
     }
 
+    /// #115 — a complete album submission commits the Trip and its adopted
+    /// Place/GuideCard material together so future trips can reuse the guide data.
+    func testRepositoryIngestsAdoptedPlacesAndGuideCardsWithTrip() throws {
+        let repo = try SwiftDataTripRepository(inMemory: true)
+        let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(
+            from: request(destinations: ["杭州"], startDate: "2026-06-24")
+        )
+        let adoptedStop = try XCTUnwrap(output.trip.days.flatMap(\.stops).first(where: { $0.kind == .attraction }))
+
+        try repo.ingest(output)
+
+        XCTAssertEqual(try repo.place(id: adoptedStop.place.id)?.name, adoptedStop.place.name)
+        XCTAssertEqual(try repo.guideCards(forPlace: adoptedStop.place.id).map(\.placeID), [adoptedStop.place.id])
+    }
+
     func testProductStoreGeneratesTripAndExposesProjection() throws {
         let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
         XCTAssertTrue(store.trips.isEmpty)

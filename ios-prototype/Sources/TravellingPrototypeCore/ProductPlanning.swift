@@ -356,6 +356,17 @@ public struct AuditEvent: Codable, Equatable, Identifiable, Sendable {
 /// generated trips, the current TripNow projection the UI renders, and the
 /// "生成行程" entry point. The heavy logic lives in the planning engine + repo;
 /// this is thin glue the SwiftUI screens bind to.
+public enum ProductStorePersistenceError: Error, Equatable, Sendable {
+    case injectedFailure(String)
+
+    public var displayMessage: String {
+        switch self {
+        case .injectedFailure(let message):
+            "保存旅行专辑失败：\(message)"
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class ProductStore {
@@ -366,17 +377,20 @@ public final class ProductStore {
     private let repository: SwiftDataTripRepository
     private let albumToken: TripAlbumThemeColorToken
     private let fallbackProjection: TripNowTrip
+    private let injectedIngestFailure: String?
 
     public init(
         repository: SwiftDataTripRepository,
         fallback: TripNowTrip = .kansai,
         albumToken: TripAlbumThemeColorToken = .kansaiEarlySummerCover,
-        seedOnEmpty: Bool = true
+        seedOnEmpty: Bool = true,
+        injectedIngestFailure: String? = nil
     ) {
         self.repository = repository
         self.currentProjection = fallback
         self.fallbackProjection = fallback
         self.albumToken = albumToken
+        self.injectedIngestFailure = injectedIngestFailure
         refresh()
         if seedOnEmpty, trips.isEmpty {
             generate(from: ProductStore.defaultRequest)
@@ -399,10 +413,7 @@ public final class ProductStore {
     @discardableResult
     public func generate(from request: PlanningRequest) -> TripNowTrip {
         let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request)
-        try? repository.ingest(output)
-        currentTripID = output.trip.id
-        refresh()
-        return currentProjection
+        return ingest(output)
     }
 
     /// Engine-driven 生成行程 (#25): runs the deep-research workflow through the
@@ -411,7 +422,7 @@ public final class ProductStore {
     @discardableResult
     public func generate(from request: PlanningRequest, using engine: any LLMEngine, mode: PlanningMode = .deep) async -> TripNowTrip {
         let outcome = await DeepResearchPlanner().plan(request: request, engine: engine, mode: mode)
-        if case .success(let output) = outcome {
+        if case .success(let output, _) = outcome {
             return ingest(output)
         }
         return currentProjection
@@ -419,7 +430,16 @@ public final class ProductStore {
 
     @discardableResult
     public func ingest(_ output: ProductV1PlanningOutput) -> TripNowTrip {
-        try? repository.ingest(output)
+        _ = try? commit(output)
+        return currentProjection
+    }
+
+    @discardableResult
+    public func commit(_ output: ProductV1PlanningOutput) throws -> TripNowTrip {
+        if let injectedIngestFailure {
+            throw ProductStorePersistenceError.injectedFailure(injectedIngestFailure)
+        }
+        try repository.ingest(output)
         currentTripID = output.trip.id
         refresh()
         return currentProjection
@@ -630,12 +650,430 @@ public enum PlanningParseFailureReason: String, Equatable, Sendable {
     }
 }
 
+public enum PlanningAgentLoopStage: String, Codable, CaseIterable, Equatable, Sendable {
+    case searchDecomposition
+    case searchExecution
+    case guideSummary
+    case albumGeneration
+
+    public var statusText: String {
+        switch self {
+        case .searchDecomposition:
+            "拆解搜索项目"
+        case .searchExecution:
+            "执行搜索"
+        case .guideSummary:
+            "整理攻略正文"
+        case .albumGeneration:
+            "生成专辑"
+        }
+    }
+}
+
+public struct PlanningAgentLoopProgress: Equatable, Sendable {
+    public let stage: PlanningAgentLoopStage
+    public let text: String
+
+    public init(stage: PlanningAgentLoopStage, text: String) {
+        self.stage = stage
+        self.text = text
+    }
+}
+
+public struct SearchSkillRequest: Codable, Equatable, Sendable {
+    public let query: String
+    public let destination: String?
+    public let category: String
+    public let limit: Int
+
+    public init(query: String, destination: String? = nil, category: String = "guide", limit: Int = 5) {
+        self.query = query
+        self.destination = destination
+        self.category = category
+        self.limit = limit
+    }
+}
+
+public struct SearchSkillResult: Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let url: String?
+    public let snippet: String
+    public let source: String
+    public let price: SearchSkillPrice?
+    public let location: SearchSkillLocation?
+    public let rating: Double?
+    public let rawProvenance: SearchSkillRawProvenance?
+
+    public init(
+        id: String,
+        title: String,
+        url: String? = nil,
+        snippet: String,
+        source: String,
+        price: SearchSkillPrice? = nil,
+        location: SearchSkillLocation? = nil,
+        rating: Double? = nil,
+        rawProvenance: SearchSkillRawProvenance? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.snippet = snippet
+        self.source = source
+        self.price = price
+        self.location = location
+        self.rating = rating
+        self.rawProvenance = rawProvenance
+    }
+}
+
+public struct SearchSkillPrice: Codable, Equatable, Sendable {
+    public let amount: Double
+    public let currency: String?
+
+    public init(amount: Double, currency: String? = nil) {
+        self.amount = amount
+        self.currency = currency
+    }
+}
+
+public struct SearchSkillLocation: Codable, Equatable, Sendable {
+    public let city: String?
+    public let address: String?
+    public let lat: Double?
+    public let lng: Double?
+
+    public init(city: String? = nil, address: String? = nil, lat: Double? = nil, lng: Double? = nil) {
+        self.city = city
+        self.address = address
+        self.lat = lat
+        self.lng = lng
+    }
+}
+
+public struct SearchSkillRawProvenance: Codable, Equatable, Sendable {
+    public let provider: String
+    public let externalID: String
+
+    public init(provider: String, externalID: String) {
+        self.provider = provider
+        self.externalID = externalID
+    }
+}
+
+public enum SearchSkillProxyError: Error, Equatable, Sendable {
+    case invalidRequest(String)
+    case providerFailed(String)
+}
+
+public protocol SearchSkillProxyClient: Sendable {
+    func search(_ request: SearchSkillRequest) async throws -> [SearchSkillResult]
+}
+
+public protocol SearchSkillHTTPTransport: Sendable {
+    func postJSON(_ body: Data, to url: URL) async throws -> (Data, Int)
+}
+
+public struct URLSessionSearchSkillHTTPTransport: SearchSkillHTTPTransport {
+    public init() {}
+
+    public func postJSON(_ body: Data, to url: URL) async throws -> (Data, Int) {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = body
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return (data, status)
+    }
+}
+
+public struct BackendSearchSkillProxyClient: SearchSkillProxyClient {
+    public let baseURL: URL
+    private let transport: any SearchSkillHTTPTransport
+
+    public init(
+        baseURL: URL = URL(string: "http://127.0.0.1:8787")!,
+        transport: any SearchSkillHTTPTransport = URLSessionSearchSkillHTTPTransport()
+    ) {
+        self.baseURL = baseURL
+        self.transport = transport
+    }
+
+    public func search(_ request: SearchSkillRequest) async throws -> [SearchSkillResult] {
+        guard !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SearchSkillProxyError.invalidRequest("query is required")
+        }
+        let url = baseURL.appending(path: "search")
+        let body = try JSONEncoder().encode(request)
+        let (data, status) = try await transport.postJSON(body, to: url)
+        let response = try JSONDecoder().decode(BackendSearchSkillResponse.self, from: data)
+        if status == 200, let results = response.results {
+            return results
+        }
+        throw response.errorForStatus(status)
+    }
+
+    private struct BackendSearchSkillResponse: Codable {
+        let llmInference: Bool?
+        let results: [SearchSkillResult]?
+        let error: String?
+        let message: String?
+
+        func errorForStatus(_ status: Int) -> SearchSkillProxyError {
+            let text = message ?? error ?? "search failed with HTTP \(status)"
+            if error == "invalid_search_request" {
+                return .invalidRequest(text)
+            }
+            return .providerFailed(text)
+        }
+    }
+}
+
+public struct StaticSearchSkillProxyClient: SearchSkillProxyClient {
+    public let results: [SearchSkillResult]
+    public let error: SearchSkillProxyError?
+
+    public init(results: [SearchSkillResult] = [], error: SearchSkillProxyError? = nil) {
+        self.results = results
+        self.error = error
+    }
+
+    public func search(_ request: SearchSkillRequest) async throws -> [SearchSkillResult] {
+        if request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw SearchSkillProxyError.invalidRequest("query is required")
+        }
+        if let error { throw error }
+        return results
+    }
+}
+
+/// #110 — fast-mode tracer bullet for the Swift-owned planning Agent Loop. Later
+/// slices replace the fake search/model internals behind this stable loop shape.
+public struct FastPlanningAgentLoop: Sendable {
+    public let failingStage: PlanningAgentLoopStage?
+    private let searchClient: any SearchSkillProxyClient
+
+    public init(
+        failingStage: PlanningAgentLoopStage? = nil,
+        searchClient: any SearchSkillProxyClient = StaticSearchSkillProxyClient()
+    ) {
+        self.failingStage = failingStage
+        self.searchClient = searchClient
+    }
+
+    public func run(
+        request: PlanningRequest,
+        engine: any LLMEngine,
+        onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)? = nil,
+        onGuideSummary: (@Sendable (String) -> Void)? = nil
+    ) async -> PlanningOutcome {
+        let decomposition = await enter(.searchDecomposition, onProgress: onProgress)
+        if let failure = failureIfRequested(.searchDecomposition, text: decomposition) { return failure }
+
+        let taskResponse = await engine.generate(
+            Prompt(system: Self.searchTaskPrompt(for: request), estimatedTokens: 96),
+            mode: .thinking,
+            tools: []
+        )
+        guard let searchTasks = Self.searchTasks(from: taskResponse.text), !searchTasks.isEmpty else {
+            return .parseFailure(
+                rawResearch: taskResponse.text,
+                reason: .noAlbumFence,
+                taskResponse.metrics
+            )
+        }
+
+        let execution = await enter(.searchExecution, onProgress: onProgress)
+        if let failure = failureIfRequested(.searchExecution, text: execution) { return failure }
+        var searchResultSets: [SearchResultSet] = []
+        do {
+            for task in searchTasks {
+                onProgress?(PlanningAgentLoopProgress(stage: .searchExecution, text: "执行搜索：\(task.query)"))
+                let results = try await searchClient.search(task)
+                searchResultSets.append(SearchResultSet(task: task, results: results))
+            }
+        } catch {
+            return .parseFailure(
+                rawResearch: "执行搜索失败：\(error)",
+                reason: .noAlbumFence,
+                nil
+            )
+        }
+
+        let guide = await enter(.guideSummary, onProgress: onProgress)
+        if let failure = failureIfRequested(.guideSummary, text: guide) { return failure }
+        let guideResponse = await engine.generate(
+            Prompt(system: Self.guideSummaryPrompt(for: request, searchResultSets: searchResultSets), estimatedTokens: 512),
+            mode: .thinking,
+            tools: [],
+            onToken: onGuideSummary
+        )
+
+        let album = await enter(.albumGeneration, onProgress: onProgress)
+        if let failure = failureIfRequested(.albumGeneration, text: album) { return failure }
+        let albumResponse = await engine.generate(
+            Prompt(
+                system: Self.albumGenerationPrompt(
+                    for: request,
+                    guideSummary: guideResponse.text,
+                    searchResultSets: searchResultSets
+                ),
+                estimatedTokens: 768,
+                maxOutputTokens: PlanningTokenBudget.deepOutputLimit
+            ),
+            mode: .thinking,
+            tools: []
+        )
+
+        switch DeepResearchPlanner.outcome(from: albumResponse.text, request: request) {
+        case .success(let output, _):
+            return .success(output, albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
+        case .parseFailure(_, let reason, _):
+            return .parseFailure(
+                rawResearch: guideResponse.text,
+                reason: reason,
+                albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics
+            )
+        }
+    }
+
+    private func enter(
+        _ stage: PlanningAgentLoopStage,
+        onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)?
+    ) async -> String {
+        let text = "正在\(stage.statusText)…"
+        onProgress?(PlanningAgentLoopProgress(stage: stage, text: text))
+        return text
+    }
+
+    private func failureIfRequested(_ stage: PlanningAgentLoopStage, text: String) -> PlanningOutcome? {
+        guard failingStage == stage else { return nil }
+        return .parseFailure(
+            rawResearch: "\(text)\n\(stage.statusText)失败，请重试。",
+            reason: .noAlbumFence,
+            nil
+        )
+    }
+
+    private static func searchTaskPrompt(for request: PlanningRequest) -> String {
+        let destination = request.destinations.joined(separator: "、")
+        let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
+        return """
+        快速模式：请把生成规划页面的信息拆解成需要搜索的项目。
+        目的地：\(destination)
+        天数：\(request.tripDayCount)
+        主题：\(themes)
+        偏好：\(request.freeText)
+        请只输出 JSON：{"searchTasks":[{"query":"...","destination":"...","category":"poi","limit":3}]}
+        """
+    }
+
+    private struct SearchTaskEnvelope: Codable {
+        let searchTasks: [SearchSkillRequest]
+    }
+
+    private struct SearchResultSet: Codable {
+        let task: SearchSkillRequest
+        let results: [SearchSkillResult]
+    }
+
+    private static func guideSummaryPrompt(for request: PlanningRequest, searchResultSets: [SearchResultSet]) -> String {
+        let destination = request.destinations.joined(separator: "、")
+        let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
+        let searchJSON: String
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(searchResultSets),
+           let json = String(data: data, encoding: .utf8) {
+            searchJSON = json
+        } else {
+            searchJSON = "[]"
+        }
+
+        return """
+        快速模式：请阅读结构化搜索结果，生成用户可见的攻略正文摘要。
+        目的地：\(destination)
+        天数：\(request.tripDayCount)
+        主题：\(themes)
+        节奏：\(request.styleTags.pace)
+        要求：
+        - 用中文输出 1 段到 3 段自然语言攻略摘要。
+        - 可以提到关键地点、时间建议、取舍理由。
+        - 不要输出 JSON、Markdown 代码块或专辑字段。
+
+        结构化搜索结果：
+        \(searchJSON)
+        """
+    }
+
+    private static func albumGenerationPrompt(
+        for request: PlanningRequest,
+        guideSummary: String,
+        searchResultSets: [SearchResultSet]
+    ) -> String {
+        let destination = request.destinations.joined(separator: "、")
+        let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
+        let searchJSON: String
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(searchResultSets),
+           let json = String(data: data, encoding: .utf8) {
+            searchJSON = json
+        } else {
+            searchJSON = "[]"
+        }
+
+        return """
+        快速模式结构化旅行专辑生成 Skill。
+        你在端侧运行，只能根据本次 PlanningRequest、攻略正文摘要和候选搜索资料生成完整 TravelPlanAlbum JSON。
+        不要输出解释、不要输出 Markdown 正文，最终只输出专辑 JSON 围栏。
+
+        PlanningRequest：
+        - 出发地：\(request.origin)
+        - 目的地：\(destination)
+        - 天数：\(request.tripDayCount)
+        - 日期：\(request.startDate) 至 \(request.endDate)
+        - 主题：\(themes)
+        - 节奏：\(request.styleTags.pace)
+        - 偏好：\(request.freeText)
+
+        攻略正文摘要：
+        \(guideSummary)
+
+        候选搜索资料：
+        \(searchJSON)
+
+        \(DeepResearchPlanner.albumOutputInstruction)
+        """
+    }
+
+    private static func searchTasks(from text: String) -> [SearchSkillRequest]? {
+        let candidate = firstJSONFence(in: text) ?? text
+        guard let data = candidate.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(SearchTaskEnvelope.self, from: data) else {
+            return nil
+        }
+        return envelope.searchTasks
+    }
+
+    private static func firstJSONFence(in text: String) -> String? {
+        guard let start = text.range(of: "```json") ?? text.range(of: "```JSON") else { return nil }
+        let bodyStart = start.upperBound
+        guard let end = text[bodyStart...].range(of: "```") else { return nil }
+        return String(text[bodyStart..<end.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 /// The outcome of a planning turn (#101). Only `.success` carries an output to
 /// persist; `.parseFailure` keeps the model's raw text for the conversation and
-/// forbids saving a fixed-template album as the result.
+/// forbids saving a fixed-template album as the result. Both carry the engine's
+/// PP/TG metrics (#104) for the developer-mode footer.
 public enum PlanningOutcome: Equatable, Sendable {
-    case success(ProductV1PlanningOutput)
-    case parseFailure(rawResearch: String, reason: PlanningParseFailureReason)
+    case success(ProductV1PlanningOutput, LLMResponseMetrics?)
+    case parseFailure(rawResearch: String, reason: PlanningParseFailureReason, LLMResponseMetrics?)
 }
 
 /// 生成行程 deep-research planner (#25, ADR-0004). Swift owns the control flow:
@@ -654,6 +1092,7 @@ public struct DeepResearchPlanner: Sendable {
     ) async -> PlanningOutcome {
         let paceSemantic = "节奏强度 \(request.styleTags.pacePercent)%（越接近100%越偏特种兵，越接近0%越偏休闲慢游）"
         let summary = "为 \(request.destinations.joined(separator: "、")) 规划 \(request.tripDayCount) 天行程，主题：\(request.styleTags.themes.joined(separator: "/"))；\(paceSemantic)；偏好：\(request.freeText)"
+        var lastMetrics: LLMResponseMetrics? = nil
         let research: String
         switch mode {
         case .deep:
@@ -670,48 +1109,73 @@ public struct DeepResearchPlanner: Sendable {
 
             var responses: [String] = []
             for (index, step) in steps.enumerated() {
+                let isLast = index == steps.count - 1
+                let system: String
+                if isLast {
+                    // #102: the final node must ask the model for a structured
+                    // album, otherwise a real engine returns prose and nothing is
+                    // saved (the #92 regression). The fenced JSON is what
+                    // AssistantReplyParser looks for.
+                    system = "\(skill.systemPromptTemplate)\nstep=\(step)\ninput=\(summary)\n\n\(Self.albumOutputInstruction)"
+                } else {
+                    system = "\(skill.systemPromptTemplate)\nstep=\(step)\ninput=\(summary)"
+                }
                 let prompt = Prompt(
-                    system: "\(skill.systemPromptTemplate)\nstep=\(step)\ninput=\(summary)",
+                    system: system,
                     estimatedTokens: 64,
                     maxOutputTokens: PlanningTokenBudget.deepOutputLimit
                 )
-                let isLast = index == steps.count - 1
                 let response = await engine.generate(prompt, mode: thinkMode, tools: tools, onToken: isLast ? onToken : nil)
                 responses.append(response.text)
+                lastMetrics = response.metrics
             }
             research = responses.last ?? ""
         case .quick:
-            // One non-thinking pass over the deterministic skeleton.
-            research = await engine.generate(
-                Prompt(system: "快速规划要点：\(summary)", estimatedTokens: 48, maxOutputTokens: PlanningTokenBudget.deepOutputLimit),
+            // One non-thinking pass that also asks for a structured album (#102).
+            let response = await engine.generate(
+                Prompt(system: "快速规划要点：\(summary)\n\n\(Self.albumOutputInstruction)", estimatedTokens: 48, maxOutputTokens: PlanningTokenBudget.deepOutputLimit),
                 mode: .nonThinking, tools: [], onToken: onToken
-            ).text
+            )
+            research = response.text
+            lastMetrics = response.metrics
         }
 
-        return Self.outcome(from: research, request: request)
+        let plain = Self.outcome(from: research, request: request)
+        switch plain {
+        case .success(let output, _): return .success(output, lastMetrics)
+        case .parseFailure(let rawResearch, let reason, _): return .parseFailure(rawResearch: rawResearch, reason: reason, lastMetrics)
+        }
     }
+
+    /// #102 — instructs the model to emit the structured travel album as a fenced
+    /// `json` block. The field names match `TravelPlanAlbum`. Missing optional
+    /// fields are filled by explainable degradation in `outcome(from:)`; the model
+    /// only needs to provide the days/stops it can.
+    static let albumOutputInstruction = """
+    最后请用一段 ```json``` 围栏输出结构化旅行专辑（album），字段：title、destinations、dayCount、cover{title,subtitle,themeColorToken}、keySuggestions、trip{title,subtitle,todayIndex,albumThemeColorToken,days[{id,city,theme,tone,stops[{id,time,kind,name,duration,tone,meta,isWatched,isVerified}]}]}。专辑内容必须来自本次研究结果，不要套用固定模板。
+    """
 
     /// Classifies the model's research text into a success (model-driven album)
     /// or an explicit parse failure. Never returns a fixed-template fallback (#101).
     static func outcome(from research: String, request: PlanningRequest) -> PlanningOutcome {
         let album = AssistantReplyParser.parse(research).album
         if let album, !album.trip.days.isEmpty, !album.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .success(album.planningOutput(request: request))
+            return .success(album.planningOutput(request: request), nil)
         }
         if album != nil {
-            return .parseFailure(rawResearch: research, reason: .incompleteAlbum)
+            return .parseFailure(rawResearch: research, reason: .incompleteAlbum, nil)
         }
 
         let hasMarker = research.contains("```json")
         // A closed fence leaves at least three "```"-delimited segments.
         let hasClosedFence = research.components(separatedBy: "```").count >= 3
         if hasMarker, hasClosedFence {
-            return .parseFailure(rawResearch: research, reason: .truncatedJSON)
+            return .parseFailure(rawResearch: research, reason: .truncatedJSON, nil)
         }
         if hasMarker {
-            return .parseFailure(rawResearch: research, reason: .incompleteFence)
+            return .parseFailure(rawResearch: research, reason: .incompleteFence, nil)
         }
-        return .parseFailure(rawResearch: research, reason: .noAlbumFence)
+        return .parseFailure(rawResearch: research, reason: .noAlbumFence, nil)
     }
 }
 
@@ -1080,7 +1544,7 @@ public struct CreateThemeOptionsRefreshState: Equatable, Sendable {
 }
 
 /// 快速 / 深度 planning mode (#31, PRD §5). Maps to the Qwen think mode.
-public enum PlanningMode: String, Codable, Equatable, Sendable {
+public enum PlanningMode: String, Codable, Equatable, CaseIterable, Sendable {
     case quick
     case deep
 
@@ -1090,6 +1554,25 @@ public enum PlanningMode: String, Codable, Equatable, Sendable {
         case .quick: .nonThinking
         }
     }
+}
+
+/// #109 — user-facing planning mode presentation. Fast mode is the default
+/// planning entry while deep search stays available to code/tests for later work.
+public struct PlanningModePresentation: Equatable, Sendable {
+    public let defaultMode: PlanningMode
+    public let visibleModes: [PlanningMode]
+
+    public init(defaultMode: PlanningMode, visibleModes: [PlanningMode]) {
+        self.defaultMode = defaultMode
+        self.visibleModes = visibleModes
+    }
+
+    public var showsModeSwitcher: Bool { visibleModes.count > 1 }
+
+    public static let fastDefault = PlanningModePresentation(
+        defaultMode: .quick,
+        visibleModes: [.quick]
+    )
 }
 
 /// Destination-driven 主题 options (#30): asks the local model for `count` themes
@@ -1144,7 +1627,46 @@ public struct ThemeOptionGenerator: Sendable {
             estimatedTokens: 64
         )
         let response = await engine.generate(prompt, mode: .nonThinking, tools: [])
-        let parsed = response.text
+        return Self.parseThemes(from: response.text, count: count)
+    }
+
+    /// #104 — themes plus the engine's PP/TG metrics, for the developer-mode
+    /// speed readout on the create page.
+    public func themesWithMetrics(
+        for request: PlanningRequest,
+        transport: String,
+        stay: String,
+        engine: any LLMEngine,
+        count: Int = 7
+    ) async -> (themes: [String], metrics: LLMResponseMetrics?) {
+        let destination = request.destinations.joined(separator: "、")
+        let prompt = Prompt(
+            system: """
+            你是旅行产品里的主题标签生成器。请基于以下上下文，为用户生成 \(count) 个可直接多选的中文旅行主题标签。
+            目的地「\(destination)」
+            同行方式：\(request.styleTags.companions)
+            预算偏好：\(request.styleTags.budget)
+            交通偏好：\(transport)
+            住宿偏好：\(stay)
+            节奏强度 \(request.styleTags.pacePercent)%（越接近100%越偏特种兵，越接近0%越偏休闲慢游）
+            其他偏好：\(request.freeText)
+
+            要求：
+            - 标签要像真实旅行主题，可直接用于后续生成行程
+            - 优先输出和目的地、玩法强相关的主题
+            - 避免“推荐”“适合旅行”“热门”这类空泛标签
+            - 不要重复
+            - 只输出标签本身，用逗号分隔
+            - 每个主题不超过6个字
+            """,
+            estimatedTokens: 64
+        )
+        let response = await engine.generate(prompt, mode: .nonThinking, tools: [])
+        return (Self.parseThemes(from: response.text, count: count), response.metrics)
+    }
+
+    private static func parseThemes(from text: String, count: Int) -> [String] {
+        let parsed = text
             .split(whereSeparator: { ",，、\n".contains($0) })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.count <= 6 && $0 != CreatePlanningForm.recommended && !Self.banned.contains($0) }
