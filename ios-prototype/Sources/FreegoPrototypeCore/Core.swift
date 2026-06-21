@@ -230,6 +230,10 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
         max(safeAreaTop, minimumDynamicIslandSafeAreaTopInset) + dynamicIslandContentClearance
     }
 
+    public func sessionSwitcherTopPadding(safeAreaTop: Int) -> Int {
+        topChromePadding(safeAreaTop: safeAreaTop)
+    }
+
     public func rootKeyboardSafeAreaPolicy(isAssistantPresented: Bool) -> ConversationKeyboardSafeAreaPolicy {
         isAssistantPresented ? .respectedByAssistant : .ignoredByShell
     }

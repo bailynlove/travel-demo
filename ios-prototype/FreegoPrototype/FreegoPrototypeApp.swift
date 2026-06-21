@@ -344,6 +344,8 @@ struct PrototypeRoot: View {
                     _ = conversationStore.selectSession(id: id)
                 } onStartNewSession: {
                     _ = conversationStore.startNewSession()
+                } onDeleteSession: { id in
+                    _ = conversationStore.deleteSession(id: id)
                 } onOpenAlbum: { trip in
                     presentedAlbumTrip = trip
                     presentedAlbumTripID = nil
@@ -5971,6 +5973,7 @@ struct ConversationPage: View {
     let onClose: () -> Void
     let onSelectSession: (UUID) -> Void
     let onStartNewSession: () -> Void
+    let onDeleteSession: (UUID) -> Void
     let onOpenAlbum: (TripNowTrip) -> Void
     @State private var input = ""
     @State private var isSessionSidebarOpen = false
@@ -6089,6 +6092,7 @@ struct ConversationPage: View {
                 if isSessionSidebarOpen {
                     ConversationSessionSidebarOverlay(
                         width: CGFloat(presentation.sessionSwitcherWidth(containerWidth: Int(geo.size.width))),
+                        topPadding: CGFloat(presentation.sessionSwitcherTopPadding(safeAreaTop: Int(geo.safeAreaInsets.top))),
                         summaries: summaries,
                         onClose: { isSessionSidebarOpen = false },
                         onSelectSession: { id in
@@ -6098,6 +6102,9 @@ struct ConversationPage: View {
                         onStartNewSession: {
                             onStartNewSession()
                             isSessionSidebarOpen = false
+                        },
+                        onDeleteSession: { id in
+                            onDeleteSession(id)
                         }
                     )
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -6190,10 +6197,14 @@ struct ConversationBubble: View {
 
 struct ConversationSessionSidebarOverlay: View {
     let width: CGFloat
+    let topPadding: CGFloat
     let summaries: [ConversationStore.Summary]
     let onClose: () -> Void
     let onSelectSession: (UUID) -> Void
     let onStartNewSession: () -> Void
+    let onDeleteSession: (UUID) -> Void
+
+    @State private var pendingDeletion: ConversationStore.Summary?
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -6224,7 +6235,7 @@ struct ConversationSessionSidebarOverlay: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.top, 26)
+                .padding(.top, topPadding)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
 
@@ -6257,12 +6268,11 @@ struct ConversationSessionSidebarOverlay: View {
                         .padding(.vertical, 13)
                     } else {
                         ForEach(summaries) { summary in
-                            Button {
-                                onSelectSession(summary.id)
-                            } label: {
-                                ConversationSessionSidebarRow(summary: summary)
-                            }
-                            .buttonStyle(.plain)
+                            ConversationSessionSidebarRow(
+                                summary: summary,
+                                onSelect: { onSelectSession(summary.id) },
+                                onDelete: { pendingDeletion = summary }
+                            )
                         }
                     }
                 }
@@ -6275,35 +6285,74 @@ struct ConversationSessionSidebarOverlay: View {
             .shadow(color: .black.opacity(0.18), radius: 28, x: 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .confirmationDialog(
+            pendingDeletion.map { "删除「\($0.title)」？"} ?? "删除该会话？",
+            isPresented: Binding(
+                get: { pendingDeletion != nil },
+                set: { if !$0 { pendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let summary = pendingDeletion {
+                    onDeleteSession(summary.id)
+                }
+                pendingDeletion = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingDeletion = nil
+            }
+        } message: {
+            Text("删除后不可恢复，该会话的消息与专辑将被清除。")
+        }
     }
 }
 
 struct ConversationSessionSidebarRow: View {
     let summary: ConversationStore.Summary
+    var onSelect: () -> Void
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: summary.mode == .deep ? "sparkles" : "bolt")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(DS.brandDeep)
-                .frame(width: 32, height: 32)
-                .background(DS.brandTint)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(summary.title)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(DS.ink)
-                    .lineLimit(1)
-                Text(summary.subtitle)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(DS.ink3)
-                    .lineLimit(1)
+        HStack(spacing: 8) {
+            Button(action: onSelect) {
+                HStack(spacing: 12) {
+                    Image(systemName: summary.mode == .deep ? "sparkles" : "bolt")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DS.brandDeep)
+                        .frame(width: 32, height: 32)
+                        .background(DS.brandTint)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(summary.title)
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(DS.ink)
+                            .lineLimit(1)
+                        Text(summary.subtitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(DS.ink3)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if summary.isCurrent {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DS.brandDeep)
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            Spacer()
-            if summary.isCurrent {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DS.brandDeep)
+            .buttonStyle(.plain)
+
+            if let onDelete {
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DS.ink3)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 13)

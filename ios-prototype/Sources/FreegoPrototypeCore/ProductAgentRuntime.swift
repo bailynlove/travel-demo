@@ -2241,4 +2241,18 @@ public final class ConversationStore {
         currentSessionID = session.id
         return session
     }
+
+    /// #161 — removes a session from history. If the deleted session was current,
+    /// current switches to the most recently updated remaining session (or nil when
+    /// none remain). The deletion is persisted immediately via `save()`.
+    @discardableResult
+    public func deleteSession(id: UUID) -> ConversationSession? {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = sessions.remove(at: index)
+        if currentSessionID == id {
+            currentSessionID = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.id
+        }
+        save()
+        return removed
+    }
 }

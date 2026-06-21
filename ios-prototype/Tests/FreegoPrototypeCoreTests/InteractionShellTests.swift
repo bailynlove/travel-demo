@@ -178,6 +178,13 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(presentation.sessionSwitcherWidth(containerWidth: 390), 234)
     }
 
+    func testConversationSessionSidebarKeepsHeaderBelowDynamicIsland() {
+        let presentation = ConversationPagePresentation.fullScreenAssistant
+
+        XCTAssertGreaterThanOrEqual(presentation.sessionSwitcherTopPadding(safeAreaTop: 0), 67)
+        XCTAssertEqual(presentation.sessionSwitcherTopPadding(safeAreaTop: 59), 71)
+    }
+
     func testConversationPageLetsKeyboardMoveTheComposerWhenPresented() {
         let presentation = ConversationPagePresentation.fullScreenAssistant
 

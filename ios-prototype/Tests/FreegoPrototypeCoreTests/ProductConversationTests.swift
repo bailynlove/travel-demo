@@ -2467,6 +2467,84 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(planned.messages.contains(where: { $0.text.contains("先聊两句") }))
     }
 
+    // MARK: #161 — delete conversation sessions
+
+    /// #161 — deleting a non-current session removes it and leaves the current
+    /// session untouched. Selecting/creating sessions still behaves as before.
+    func testDeleteSessionRemovesNonCurrentSessionAndKeepsCurrent() {
+        let store = ConversationStore(engine: ScriptedLLMEngine(responses: []))
+
+        let first = store.startNewSession()
+        let second = store.startNewSession()
+        XCTAssertEqual(store.sessions.count, 2)
+        XCTAssertTrue(store.currentSession === second)
+
+        let removed = store.deleteSession(id: first.id)
+
+        XCTAssertNotNil(removed)
+        XCTAssertEqual(removed?.id, first.id)
+        XCTAssertEqual(store.sessions.count, 1)
+        XCTAssertFalse(store.sessions.contains(where: { $0.id == first.id }))
+        XCTAssertTrue(store.currentSession === second, "deleting a non-current session must not change current")
+    }
+
+    /// #161 — deleting the current session switches current to the most recently
+    /// updated remaining session.
+    func testDeleteCurrentSessionSwitchesCurrentToRemainingLatest() async throws {
+        let engine = ScriptedLLMEngine(responses: ["闲聊"])
+        let store = ConversationStore(engine: engine)
+
+        let older = store.startNewSession()
+        let newer = store.startNewSession()
+        // Bump `older` so it is the most recently updated after `newer` is deleted.
+        await older.send("再来一句")
+        XCTAssertTrue(store.currentSession === newer)
+
+        _ = store.deleteSession(id: newer.id)
+
+        XCTAssertEqual(store.sessions.count, 1)
+        XCTAssertTrue(store.sessions.contains(where: { $0.id == older.id }))
+        XCTAssertTrue(store.currentSession === older, "current should fall back to the latest remaining session")
+    }
+
+    /// #161 — deleting the only session leaves history empty and current nil.
+    /// Deleting an unknown id is a no-op.
+    func testDeleteOnlySessionLeavesEmptyAndCurrentNil() {
+        let store = ConversationStore(engine: ScriptedLLMEngine(responses: []))
+        let only = store.startNewSession()
+        XCTAssertEqual(store.sessions.count, 1)
+
+        _ = store.deleteSession(id: only.id)
+
+        XCTAssertTrue(store.sessions.isEmpty)
+        XCTAssertNil(store.currentSessionID)
+        XCTAssertNil(store.currentSession)
+
+        // Deleting a non-existent id is a no-op.
+        let random = UUID()
+        XCTAssertNil(store.deleteSession(id: random))
+        XCTAssertTrue(store.sessions.isEmpty)
+    }
+
+    /// #161 — deletion persists to SwiftData: a fresh store loaded from the same
+    /// repository no longer contains the deleted session.
+    func testDeleteSessionPersistsToRepository() async throws {
+        let repo = try SwiftDataTripRepository(inMemory: true)
+        let engine = ScriptedLLMEngine(responses: [])
+        let store = ConversationStore(engine: engine, repository: repo)
+
+        let kept = store.startNewSession()
+        let deleted = store.startNewSession()
+        store.save()
+
+        _ = store.deleteSession(id: deleted.id)
+
+        let reloaded = ConversationStore(engine: engine, repository: repo)
+        XCTAssertEqual(reloaded.sessions.count, 1, "deleted session must not reappear from storage")
+        XCTAssertEqual(reloaded.sessions.first?.id, kept.id)
+        XCTAssertFalse(reloaded.sessions.contains(where: { $0.id == deleted.id }))
+    }
+
     // MARK: #103 — stop generation mid-flight
 
     /// #103 — stopping a deep generation cancels it: no album is saved, the bubble
