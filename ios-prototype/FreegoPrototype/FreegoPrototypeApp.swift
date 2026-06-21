@@ -1661,98 +1661,101 @@ struct MeSidebarOverlay: View {
     @AppStorage("developerMode") private var developerMode = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onClose)
+        GeometryReader { geo in
+            let topPadding = max(geo.safeAreaInsets.top, 59) + 12
+            let bottomPadding = max(geo.safeAreaInsets.bottom + 12, 24)
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 12) {
-                    FreegoAppIconMark(size: 58)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Freego 旅行档案")
-                            .font(.system(size: 18.5, weight: .semibold))
-                            .foregroundStyle(DS.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                        Text("攻略、盯盘和旅后邮册都在这里")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(DS.ink3)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.80)
-                    }
-                    .layoutPriority(1)
-                    Spacer()
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(DS.ink2)
-                            .frame(width: 34, height: 34)
-                            .background(DS.card)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(DS.hairline))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 26)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 14)
+            ZStack(alignment: .leading) {
+                Color.black.opacity(0.28)
+                    .onTapGesture(perform: onClose)
 
-                HStack(spacing: 8) {
-                    MeProfileStat(title: "旅行", value: "8")
-                    MeProfileStat(title: "收藏", value: "26")
-                    MeProfileStat(title: "盯盘", value: "3")
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
-
-                SidebarGroup(title: "旅行") {
-                    Button(action: onOpenTripLibrary) {
-                        SidebarRow(icon: "suitcase", label: "我的旅行", value: "8 段")
-                    }
-                    .buttonStyle(.plain)
-                    SidebarRow(icon: "bookmark", label: "收藏地点", value: "26")
-                    SidebarRow(icon: "photo.on.rectangle", label: "旅行邮册", value: "4 本")
-                }
-
-                SidebarGroup(title: "偏好") {
-                    SidebarRow(icon: "sparkles", label: "模型记忆", value: "已同步")
-                    SidebarRow(icon: "slider.horizontal.3", label: "旅行偏好", value: "慢游")
-                    SidebarRow(icon: "bell", label: "通知与盯盘", value: "3 项")
-                    // #104 — developer mode toggle (persisted). Shows PP/TG speed on
-                    // the create page and under each assistant reply.
-                    SidebarToggleRow(icon: "hammer", label: "开发者模式", isOn: $developerMode)
-                }
-
-                Spacer()
-
-                Button(action: onClose) {
-                    HStack {
-                        Image(systemName: "gearshape")
-                        Text("设置")
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .center, spacing: 12) {
+                        FreegoAppIconMark(size: 58)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Freego 旅行档案")
+                                .font(.system(size: 18.5, weight: .semibold))
+                                .foregroundStyle(DS.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.78)
+                            Text("攻略、盯盘和旅后邮册都在这里")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(DS.ink3)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.80)
+                        }
+                        .layoutPriority(1)
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(DS.ink3)
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(DS.ink2)
+                                .frame(width: 34, height: 34)
+                                .background(DS.card)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(DS.hairline))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(DS.ink2)
-                    .padding(14)
-                    .background(DS.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(DS.hairline))
+                    .padding(.top, topPadding)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 14)
+
+                    HStack(spacing: 8) {
+                        MeProfileStat(title: "旅行", value: "8")
+                        MeProfileStat(title: "收藏", value: "26")
+                        MeProfileStat(title: "盯盘", value: "3")
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+
+                    SidebarGroup(title: "旅行") {
+                        Button(action: onOpenTripLibrary) {
+                            SidebarRow(icon: "suitcase", label: "我的旅行", value: "8 段")
+                        }
+                        .buttonStyle(.plain)
+                        SidebarRow(icon: "bookmark", label: "收藏地点", value: "26")
+                        SidebarRow(icon: "photo.on.rectangle", label: "旅行邮册", value: "4 本")
+                    }
+
+                    SidebarGroup(title: "偏好") {
+                        SidebarRow(icon: "sparkles", label: "模型记忆", value: "已同步")
+                        SidebarRow(icon: "slider.horizontal.3", label: "旅行偏好", value: "慢游")
+                        SidebarRow(icon: "bell", label: "通知与盯盘", value: "3 项")
+                        // #104 — developer mode toggle (persisted). Shows PP/TG speed on
+                        // the create page and under each assistant reply.
+                        SidebarToggleRow(icon: "hammer", label: "开发者模式", isOn: $developerMode)
+                    }
+
+                    Spacer()
+
+                    Button(action: onClose) {
+                        HStack {
+                            Image(systemName: "gearshape")
+                            Text("设置")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(DS.ink3)
+                        }
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(DS.ink2)
+                        .padding(14)
+                        .background(DS.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(DS.hairline))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, bottomPadding)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+                .frame(width: 320, height: geo.size.height)
+                .background(DS.paper)
+                .shadow(color: .black.opacity(0.18), radius: 28, x: 12)
             }
-            .frame(width: 320)
-            .frame(maxHeight: .infinity)
-            .background(DS.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 0, style: .continuous))
-            .shadow(color: .black.opacity(0.18), radius: 28, x: 12)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .ignoresSafeArea(.container, edges: .all)
     }
 }
 
@@ -6033,7 +6036,7 @@ struct ConversationPage: View {
                     Spacer()
                     HStack(spacing: 7) {
                         MascotGlyph().frame(width: 26, height: 26)
-                        Text("Freego 助手").font(.system(size: 16, weight: .semibold)).foregroundStyle(DS.ink)
+                        Text("Freego助手").font(.system(size: 16, weight: .semibold)).foregroundStyle(DS.ink)
                     }
                     Spacer()
                     Button(action: onClose) {
@@ -6216,9 +6219,11 @@ struct ConversationSessionSidebarOverlay: View {
                 HStack(alignment: .center, spacing: 12) {
                     MascotGlyph().frame(width: 38, height: 38)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Freego 助手")
+                        Text("Freego助手")
                             .font(DS.serif(22))
                             .foregroundStyle(DS.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
                         Text("切换会话")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(DS.ink3)
