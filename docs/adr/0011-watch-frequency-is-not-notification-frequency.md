@@ -1,0 +1,3 @@
+# Watch Frequency Is Not Notification Frequency
+
+WatchFrequency records how often a MonitorJob should query Providers, not how often Freego should interrupt the user. We keep detection on the user-selected 12h / 6h / 3h cadence to control API usage, while NotificationPolicy only sends APNs for accepted events such as target-price hits, significant drops, actionable DecisionGuidance changes, availability risk changes, or user-approved post-booking net-savings opportunities. This avoids turning every polling cycle into a push notification and preserves a visible in-app activity trail for ordinary refreshes.

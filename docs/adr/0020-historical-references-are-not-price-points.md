@@ -1,0 +1,3 @@
+# Historical References Are Not Price Points
+
+Only PricePoint values produced from accepted ExactQuote data may enter Freego's price curves and the ForecastEngine's main price series. Provider historical averages, user search means, prior-year aggregates, and similar-route or seasonality signals are useful, but they are HistoricalReference or ColdStartPrior inputs: they may appear as labeled reference context or covariates, not as real bookable prices or sufficient evidence for actionable DecisionGuidance. This keeps prediction quality benefits without letting aggregate history masquerade as verified offers.
