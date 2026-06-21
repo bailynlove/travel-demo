@@ -12,6 +12,7 @@ final class ProductDataStoreTests: XCTestCase {
         XCTAssertEqual(TripNowMock.kansai, store.currentTrip)
 
         XCTAssertEqual(store.home.upcoming?.title, "关西の初夏")
+        XCTAssertEqual(store.home.greeting, HomeTripPhase.pendingDeparture.slogan)
         XCTAssertEqual(store.home.trips.map(\.title), ["滇西环线", "周末·莫干山", "北海道·雪"])
     }
 

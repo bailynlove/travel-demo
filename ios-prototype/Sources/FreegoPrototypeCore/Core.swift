@@ -550,7 +550,7 @@ public enum InteractionPrototypeContent {
     public static let floatingLayerClearance = 168
 
     public static let primarySummaries: [InteractionContentSummary] = [
-        .init(view: .home, title: "你好，准备出发", bottomClearance: floatingLayerClearance),
+        .init(view: .home, title: HomeTripPhase.pendingDeparture.slogan, bottomClearance: floatingLayerClearance),
         .init(view: .watch, title: "盯盘", bottomClearance: floatingLayerClearance),
         .init(view: .create, title: "你想去哪？", bottomClearance: 150)
     ]

@@ -514,11 +514,24 @@ public final class ProductStore {
         }
         return HomeContent(
             dateWeatherText: fallback.dateWeatherText,
-            greeting: fallback.greeting,
+            greeting: homeGreeting(fallback: fallback.greeting, now: now),
             upcoming: upcoming,
             tripCountText: "全部 \(trips.count)",
             trips: tripSummaries(limit: limit)
         )
+    }
+
+    public func homeTripPhase(now: Date = Date()) -> HomeTripPhase? {
+        if trips.contains(where: { isTripInProgress($0, now: now) }) {
+            return .inProgress
+        }
+        if trips.contains(where: { isTripPendingDeparture($0, now: now) }) {
+            return .pendingDeparture
+        }
+        if trips.contains(where: { isTripFinished($0, now: now) }) {
+            return .finished
+        }
+        return nil
     }
 
     public func tripSummaries(limit: Int? = nil) -> [HomeTripSummary] {
@@ -587,6 +600,27 @@ public final class ProductStore {
         // endDate is inclusive: a trip ending today is still 旅行中 today.
         let endInclusive = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: startOfDay(end)) ?? end
         return now >= start && now < endInclusive
+    }
+
+    private func homeGreeting(fallback: String, now: Date) -> String {
+        homeTripPhase(now: now)?.slogan ?? fallback
+    }
+
+    private func isTripPendingDeparture(_ trip: DomainTrip, now: Date) -> Bool {
+        if trip.status == .inProgress || trip.status == .finished {
+            return false
+        }
+        guard let start = Self.tripDateFormatter.date(from: trip.startDate) else {
+            return trip.status == .draft || trip.status == .planning || trip.status == .confirmed
+        }
+        return start > now
+    }
+
+    private func isTripFinished(_ trip: DomainTrip, now: Date) -> Bool {
+        if trip.status == .finished { return true }
+        guard let end = Self.tripDateFormatter.date(from: trip.endDate) else { return false }
+        let endInclusive = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: startOfDay(end)) ?? end
+        return now >= endInclusive
     }
 
     private func currentDayIndex(for trip: DomainTrip, now: Date) -> Int {

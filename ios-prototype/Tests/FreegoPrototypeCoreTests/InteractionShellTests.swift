@@ -59,7 +59,7 @@ final class InteractionShellTests: XCTestCase {
         let summaries = InteractionPrototypeContent.primarySummaries
 
         XCTAssertEqual(summaries.map(\.view), [.home, .watch, .create])
-        XCTAssertEqual(summaries.map(\.title), ["你好，准备出发", "盯盘", "你想去哪？"])
+        XCTAssertEqual(summaries.map(\.title), [HomeTripPhase.pendingDeparture.slogan, "盯盘", "你想去哪？"])
         XCTAssertTrue(summaries.allSatisfy { $0.bottomClearance >= 150 })
     }
 
