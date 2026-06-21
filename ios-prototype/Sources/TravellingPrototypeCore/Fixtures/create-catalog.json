@@ -1,27 +1,78 @@
 {
-  "themes": ["自然风光", "美食探店", "历史古迹", "摄影出片", "户外徒步", "人文艺术", "夜生活", "温泉康养"],
-  "activeThemes": ["自然风光", "美食探店", "摄影出片"],
+  "themes": [
+    "自然风光",
+    "美食探店",
+    "历史古迹",
+    "摄影出片",
+    "户外徒步",
+    "人文艺术",
+    "夜生活",
+    "温泉康养"
+  ],
+  "activeThemes": [
+    "自然风光",
+    "美食探店",
+    "摄影出片"
+  ],
   "transport": [
-    {"id": "flight", "title": "飞机", "systemImage": "airplane"},
-    {"id": "rail", "title": "轨道", "systemImage": "tram"},
-    {"id": "water", "title": "水路", "systemImage": "sailboat"},
-    {"id": "road", "title": "公路", "systemImage": "car"},
-    {"id": "recommended", "title": "推荐", "systemImage": "sparkles"}
+    {
+      "id": "flight",
+      "title": "飞机",
+      "systemImage": "airplane"
+    },
+    {
+      "id": "rail",
+      "title": "轨道",
+      "systemImage": "tram"
+    },
+    {
+      "id": "water",
+      "title": "水路",
+      "systemImage": "sailboat"
+    },
+    {
+      "id": "road",
+      "title": "公路",
+      "systemImage": "car"
+    },
+    {
+      "id": "recommended",
+      "title": "推荐",
+      "systemImage": "sparkles"
+    }
   ],
   "selectedTransport": "飞机",
   "stay": [
-    {"id": "hotel", "title": "酒店", "systemImage": "bed.double"},
-    {"id": "guesthouse", "title": "民宿", "systemImage": "house"},
-    {"id": "recommended", "title": "推荐", "systemImage": "sparkles"}
+    {
+      "id": "hotel",
+      "title": "酒店",
+      "systemImage": "bed.double"
+    },
+    {
+      "id": "guesthouse",
+      "title": "民宿",
+      "systemImage": "house"
+    },
+    {
+      "id": "recommended",
+      "title": "推荐",
+      "systemImage": "sparkles"
+    }
   ],
   "selectedStay": "民宿",
   "planningRequest": {
     "origin": "上海",
-    "destinations": ["大阪", "京都"],
-    "waypoints": ["伏见稻荷大社"],
+    "destinations": [
+      "北京"
+    ],
+    "waypoints": [],
     "styleTags": {
       "pace": "慢游",
-      "themes": ["自然风光", "美食探店", "摄影出片"],
+      "themes": [
+        "自然风光",
+        "美食探店",
+        "摄影出片"
+      ],
       "companions": "情侣",
       "budget": "舒适"
     },

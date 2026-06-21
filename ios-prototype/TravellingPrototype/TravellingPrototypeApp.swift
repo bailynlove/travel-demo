@@ -80,14 +80,25 @@ actor CannedLLMEngine: LLMEngine {
 
 #if MNN_ENABLED
 func resolveLLMEngine() -> any LLMEngine {
-    if let config = ModelLocator.bundledConfigPath(for: .qwen2B)?.path {
-        return MNNLLMEngine(configPath: config)
+    // Construct the on-device engine exactly once app-wide. SwiftUI may
+    // re-initialize PrototypeRoot (scene rebuilds); without caching each
+    // re-init built a new MNNLLMEngine, and the create page's theme generation
+    // loaded the model a second time — doubling memory. The cache guarantees a
+    // single shared engine for both the conversation and the create page.
+    resolveLLMEngineCache.engine {
+        if let config = ModelLocator.bundledConfigPath(for: .qwen2B)?.path {
+            return MNNLLMEngine(configPath: config)
+        }
+        return CannedLLMEngine()
     }
-    return CannedLLMEngine()
 }
 #else
-func resolveLLMEngine() -> any LLMEngine { CannedLLMEngine() }
+func resolveLLMEngine() -> any LLMEngine {
+    resolveLLMEngineCache.engine { CannedLLMEngine() }
+}
 #endif
+
+private let resolveLLMEngineCache = EngineCache()
 
 struct PrototypeRoot: View {
     private let productData = ProductDataStore.bundled

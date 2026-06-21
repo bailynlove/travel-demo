@@ -40,6 +40,15 @@ final class ProductSwiftDataTests: XCTestCase {
         return f.date(from: yyyy_mm_dd)!
     }
 
+    /// The default store (production init) no longer seeds a Kansai trip when
+    /// empty — the app starts with no trips until the user generates one.
+    func testDefaultProductStoreDoesNotSeedAKansaiTripWhenEmpty() throws {
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true))
+
+        XCTAssertTrue(store.trips.isEmpty, "no default album is seeded on an empty store")
+        XCTAssertNil(store.currentTripID)
+    }
+
     func testProductStoreCanQueryWatchItemsByTripID() throws {
         let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
 

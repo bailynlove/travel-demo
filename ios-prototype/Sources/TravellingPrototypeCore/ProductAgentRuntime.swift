@@ -270,6 +270,26 @@ public enum MNNNativeToolChatTemplate {
     }
 }
 
+/// Caches the first engine a factory produces and returns it on every later
+/// access. Used to guarantee the on-device LLM engine is constructed exactly
+/// once app-wide, even when the app's root view is re-initialized by SwiftUI
+/// (scene rebuilds) — which otherwise creates a second `MNNLLMEngine` that
+/// loads the model a second time and doubles memory.
+public final class EngineCache: @unchecked Sendable {
+    private var value: (any LLMEngine)?
+    private let lock = NSLock()
+
+    public init() {}
+
+    public func engine(or make: () -> any LLMEngine) -> any LLMEngine {
+        lock.lock(); defer { lock.unlock() }
+        if let value { return value }
+        let built = make()
+        value = built
+        return built
+    }
+}
+
 /// #150 — wraps an `LLMEngine` and invokes `reset` before and after every
 /// `generate` call. The Agent Loop's nodes are independent prompts, so resetting
 /// the runtime's KV cache / conversation state around each one prevents memory

@@ -144,6 +144,15 @@ final class ProductCreateFormTests: XCTestCase {
         XCTAssertEqual(request.tripDayCount, 4)
     }
 
+    /// The create form's default destination is 北京 (not 大阪/京都).
+    func testDefaultDestinationIsBeijing() {
+        let form = CreatePlanningForm(catalog: catalog)
+
+        XCTAssertEqual(form.destinations, ["北京"], "create form defaults to 北京")
+        XCTAssertEqual(form.planningRequest().destinations, ["北京"])
+        XCTAssertEqual(form.destinationRouteText, "北京")
+    }
+
     func testLocationPickerShellUpdatesRouteFieldsAndPlanningRequest() {
         var form = CreatePlanningForm(catalog: catalog)
 

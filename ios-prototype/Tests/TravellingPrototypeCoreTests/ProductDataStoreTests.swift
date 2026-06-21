@@ -34,7 +34,7 @@ final class ProductDataStoreTests: XCTestCase {
         XCTAssertTrue(store.createCatalog.themes.contains("自然风光"))
         XCTAssertEqual(store.createCatalog.transport.map(\.title), ["飞机", "轨道", "水路", "公路", "推荐"])
         XCTAssertEqual(store.createCatalog.stay.map(\.title), ["酒店", "民宿", "推荐"])
-        XCTAssertEqual(store.createCatalog.planningRequest.destinations, ["大阪", "京都"])
+        XCTAssertEqual(store.createCatalog.planningRequest.destinations, ["北京"])
 
         XCTAssertEqual(store.watch.items.map(\.title), ["上海 → 大阪", "MIMARU 京都", "环球影城门票"])
         XCTAssertEqual(store.watch.items.first?.trend.last, 438)

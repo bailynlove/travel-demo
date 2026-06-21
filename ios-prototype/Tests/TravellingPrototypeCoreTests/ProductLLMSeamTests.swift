@@ -65,6 +65,28 @@ final class ProductLLMSeamTests: XCTestCase {
         XCTAssertNotNil(response.metrics)
     }
 
+    /// Memory-leak fix: the app must resolve the on-device engine exactly once,
+    /// even if its root view is re-initialized (which happens on scene
+    /// rebuilds). A `LazySingleton` caches the first constructed engine and
+    /// returns the same instance on every later call, so the create page
+    /// (theme generation) and the conversation never end up holding two
+    /// separately-loaded model copies.
+    func testLazySingletonReturnsSameEngineInstanceAcrossCalls() {
+        let cache = EngineCache()
+        var constructions = 0
+        let first = cache.engine {
+            constructions += 1
+            return ScriptedLLMEngine(responses: ["a"]) as any LLMEngine
+        }
+        let second = cache.engine {
+            constructions += 1
+            return ScriptedLLMEngine(responses: ["b"]) as any LLMEngine
+        }
+
+        XCTAssertTrue((first as AnyObject) === (second as AnyObject), "the engine is constructed once and shared")
+        XCTAssertEqual(constructions, 1, "the factory runs only on the first access")
+    }
+
     func testMNNNativeToolChatTemplateBuildsMessagesAndToolContext() throws {
         let prompt = Prompt(system: "生成专辑", estimatedTokens: 10)
         let tools = [ToolSpec(name: TravelAlbumToolDispatcher.toolName)]

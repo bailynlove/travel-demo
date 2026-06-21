@@ -383,7 +383,7 @@ public final class ProductStore {
         repository: SwiftDataTripRepository,
         fallback: TripNowTrip = .kansai,
         albumToken: TripAlbumThemeColorToken = .kansaiEarlySummerCover,
-        seedOnEmpty: Bool = true,
+        seedOnEmpty: Bool = false,
         injectedIngestFailure: String? = nil
     ) {
         self.repository = repository
