@@ -1,6 +1,21 @@
 # Trash
 .DS_Store
 .gstack/
+*.swp
+
+# Project settings
+**/xcuserdata/
+ios-prototype/.swiftpm/xcode/
+ios-prototype/FreegoPrototype.xcodeproj/project.xcworkspace/xcuserdata/
+ios-prototype/FreegoPrototype.xcodeproj/xcuserdata/
+
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Local secrets
+.env
+.env.*
 
 # cache
 ios-prototype/TravellingPrototype.xcodeproj/xcuserdata/*

@@ -25,13 +25,13 @@ This produces `MNN-iOS-CPU-GPU/Static/MNN.framework`.
 mv MNN-iOS-CPU-GPU/Static/MNN.framework ios-prototype/Frameworks/MNN.framework
 ```
 
-In Xcode → TravellingPrototype target → **Build Phases → Link Binary With
+In Xcode → FreegoPrototype target → **Build Phases → Link Binary With
 Libraries** → add `Frameworks/MNN.framework`. Ensure **Framework Search Paths**
 includes `$(SRCROOT)/Frameworks`.
 
 ## 3. It activates automatically
 
-`resolveMNNRuntime()` (in `TravellingPrototypeApp.swift`) is guarded by
+`resolveMNNRuntime()` (in `FreegoPrototypeApp.swift`) is guarded by
 `#if canImport(MNN)`:
 
 - **framework absent** → `UnavailableMNNRuntime` → 新增行程页显示 `MNN 未链接`

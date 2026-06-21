@@ -5,7 +5,7 @@
 > 构建/运行**，模拟器会链接失败。若要保留模拟器构建，需做成含 sim 切片的 `.xcframework`。
 
 ## A. 链接框架（#22）
-1. Xcode → target TravellingPrototype → **General → Frameworks, Libraries** → 加 `Frameworks/MNN.framework`（Do Not Embed，**静态库 / static `ar archive`**）。
+1. Xcode → target FreegoPrototype → **General → Frameworks, Libraries** → 加 `Frameworks/MNN.framework`（Do Not Embed，**静态库 / static `ar archive`**）。
 2. **Build Settings → Framework Search Paths** 加 `$(SRCROOT)/Frameworks`。
 3. **Header Search Paths** 加 `$(SRCROOT)/Frameworks/MNN.framework/Headers`。
 4. **关键：用自定义编译标志 `MNN_ENABLED` 作开关，不要用 `canImport(MNN)`。**
@@ -22,10 +22,10 @@
 > file built for 'iOS'`。要同时支持真机 + 模拟器必须用 **`.xcframework`**（见 §F）。
 
 ## B. 加入桥接代码（#24）
-1. 把 `TravellingPrototype/MNNBridge/` 三个文件加入 target：
+1. 把 `FreegoPrototype/MNNBridge/` 三个文件加入 target：
    - `MNNLLMBridge.h` / `MNNLLMBridge.mm`（Obj-C++ 包 `MNN::Transformer::Llm`）
    - `MNNLLMEngine.swift`（actor，符合 `LLMEngine` 异步 seam，转发 streaming + 解析 Hermes 工具调用）
-2. 建 **bridging header**（`TravellingPrototype-Bridging-Header.h`）内容 `#import "MNNLLMBridge.h"`；Build Settings → **Objective-C Bridging Header** 指向它。
+2. 建 **bridging header**（`FreegoPrototype-Bridging-Header.h`）内容 `#import "MNNLLMBridge.h"`；Build Settings → **Objective-C Bridging Header** 指向它。
 3. `.mm` 文件的 **Compile Sources** 确认参与编译；C++ 标准设 `c++17`。
 
 ## C. 放置模型（#23）
@@ -65,7 +65,7 @@ HermesToolCallParser ──► ToolRouter ──► ProductV1DomainStore / Memor
                                        reflect (trip 收尾把经验写回记忆)
 ```
 所有非原生逻辑（ContextBuilder / SkillRunner / ModeSelector / HermesToolCallParser /
-ToolRouter / MemoryStore / ReflectEngine / SwiftData 适配）都在 `TravellingPrototypeCore`
+ToolRouter / MemoryStore / ReflectEngine / SwiftData 适配）都在 `FreegoPrototypeCore`
 里有单测覆盖；唯一需真机验证的是 `MNNLLMBridge`/`MNNLLMEngine`。
 
 ## E. 真机验证（替代模拟器截图）

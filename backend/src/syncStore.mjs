@@ -3,20 +3,27 @@
  * acts as the sync cursor. In production this is a DB; the behaviour is the same.
  */
 export function createSyncStore() {
-  /** @type {Array<{ seq: number } & Record<string, unknown>>} */
-  const points = [];
+  /** @type {Array<{ seq: number, type: string, data: Record<string, unknown> }>} */
+  const records = [];
   let seq = 0;
 
   return {
     append(point) {
+      return this.appendRecord({ type: 'PricePoint', data: point });
+    },
+    appendRecord(record) {
       seq += 1;
-      points.push({ seq, ...point });
+      records.push({ seq, ...record });
       return seq;
     },
     /** Points appended strictly after `sinceSeq`, plus the new cursor. */
     getDelta(sinceSeq) {
-      const slice = points.filter((p) => p.seq > sinceSeq).map(({ seq: _seq, ...rest }) => rest);
-      return { points: slice, cursor: seq };
+      const slice = records.filter((record) => record.seq > sinceSeq);
+      const deltaRecords = slice.map(({ seq: _seq, ...rest }) => rest);
+      const points = deltaRecords
+        .filter((record) => record.type === 'PricePoint')
+        .map((record) => record.data);
+      return { points, records: deltaRecords, cursor: seq };
     }
   };
 }

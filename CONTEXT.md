@@ -1,4 +1,4 @@
-# CONTEXT — 旅人 (Travelling) 领域词汇表
+# CONTEXT — Freego 领域词汇表
 
 > 本文件是**词汇表**，只定义领域概念，不含实现细节。实现决策见 `docs/adr/`。
 > 由 `/grill-with-docs` 在概念被确认时逐条沉淀。
@@ -20,10 +20,30 @@
 
 ## 盯盘域 (Watch)
 
-- **WatchItem（盯盘对象）** — 一个可定价的预订标的（机票 / 住宿 / 门票 / 租车 / 火车…），带目标价、当前价、下单 deep link、置信度；关联 Trip，可选关联 Stop。
+- **WatchPlan（盯盘计划）** — 从一个需要盯盘的 Trip 中抽取出的监控意图集合，描述要盯的 WatchItem、日期范围、平台偏好、频率与提醒口径。一个 WatchPlan 只归属一个 Trip，但可以包含多个 WatchItem；结构化 WatchPlan 是执行契约；`盯盘计划.md` 是给本地 LLM 与人类检查的可读导出，不是唯一真相源，也不等同于 PricePoint 时间序列。
+- **WatchSetupStatus（盯盘流程状态）** — Trip 之外的一条盯盘流程状态线，表示用户是否已显式开启盯盘、是否需要生成 WatchPlan、是否已进入监控、暂停或结束。不要混入 TripStatus；用户可以只生成旅行计划而不启用盯盘。
+- **Provider（平台来源）** — 可被盯盘工具查询的授权价格来源，例如已接入官方开放平台或联盟 API 的 OTA / 票务 / 本地生活平台。平台来源池应可扩展，但运行时只启用已拿到 API 或授权的数据源；避免把任意未授权爬取来源称作 Provider。
+- **ProviderQuota（平台额度）** — Provider 对接口频率、日调用量、重试和并发的限制。高频盯盘只是用户可选的上限意图；实际调度必须受 ProviderQuota 约束，必要时降频、错峰或退避。
+- **ProviderAdapter（平台适配器）** — 云端把 Freego 内部 ToolManifest 参数翻译为某个 Provider 官方 API / skill 调用、再把返回结果归一化为 PricePoint、ProviderResult 与 deep link 的适配层。FlyAI/Fliggy 可作为 P0 第一个 ProviderAdapter；本地模型不直接依赖 FlyAI 的工具名或参数名。
+- **WatchCategory（盯盘类别）** — 用户在 App 中选择的盯盘大类，如交通、住宿、门票。本地模型把 WatchCategory 与 Trip 内容拆解为具体 WatchItem；工具执行时不直接盯模糊类别。P0 覆盖交通、住宿与门票。
+- **WatchItem（盯盘对象）** — 一个可定价或可预约的预订标的（机票 / 住宿 / 门票 / 租车 / 火车…），带目标价、当前价、预约/开售信息、下单或预约 deep link、置信度；关联 Trip，可选关联 Stop。
   - 关键：跨 Trip 的标的（如往返机票、整段住宿）**不属于任何单一 Stop**，所以 WatchItem 是一等实体，不是 Stop 的字段。
-- **PricePoint（价格点）** — WatchItem 在某一时刻的价格快照（时间戳、价格、来源）。**只追加**，累积成时间序列。是「定时盯盘 skill」的产物。
+  - 避免用 WatchItem 指整段旅行。去杭州的机票、杭州酒店、西湖门票分别是 WatchItem；「杭州旅行的盯盘集合」是 WatchPlan。
+- **MonitorJob（监控任务）** — 云端为单个 WatchItem 创建的定时采集任务，归属某个 WatchPlan。MonitorJob 持有实际调度频率、平台来源、日期窗口、退避状态与通知策略；一个 WatchPlan 可包含多个 MonitorJob。默认到 WatchItem 的出行/入住/游玩日期结束自动停止；用户手动暂停/结束或标记已下单也会停止对应任务。
+- **ManualPriceRefresh（手动价格刷新）** — 用户在盯盘界面主动触发的一次当前最低价拉取，用于获得即时价格。它不同于 MonitorJob 的周期增量；详情页默认刷新当前 WatchItem，总览页可触发整个 WatchPlan 的逐项刷新；触发后刷新入口进入冷却倒计时，例如 60 秒内不可重复触发，以保护平台额度。
+- **ReservationWindow（预约窗口）** — 门票或预约项目的可预约/开售时间范围，包含何时开放预约、可预约日期、售卖渠道与 deep link。不要把某景点的固定提前天数硬编码为领域规则；它应来自 Provider 或官方渠道。
+- **DemandLevel（火爆程度）** — 对门票或预约项目紧张程度的分级表达，例如低/中/高/极高。可由库存、余票、售罄速度、历史抢票难度或平台信号综合得到，用于提醒策略与用户建议。
+- **PricePoint（价格点）** — WatchItem 在某一时刻的价格快照（时间戳、价格、来源、采集方式）。**只追加**，累积成时间序列。定时采集与 ManualPriceRefresh 都会产生 PricePoint，但必须标记采集方式，如 `scheduled` 或 `manualRefresh`，避免后续趋势分析误判采样频率。
+- **PriceTrend（价格走势）** — 由单个 WatchItem 的 PricePoint 序列形成的可视化趋势，通常以折线图展示历史价格、当前最低价与预测区间。Trip 总览可展示多个 WatchItem 的小趋势与建议摘要，但不要把不同品类价格混成一条总价曲线；PriceTrend 是展示概念，不是新的真相源。
+- **AvailabilityPoint（可订性点）** — WatchItem 在某一时刻的预约/库存快照，记录开售时间、售卖状态、可预约日期、剩余库存、DemandLevel 与 booking channel。门票或预约项目若价格固定，也主要通过 AvailabilityPoint 盯盘；若价格也波动，则同时产生 PricePoint。
+- **AvailabilityEvent（可订性事件）** — 一次值得记录或提醒的预约/库存变化，例如开售前提醒、状态变为可预约、无票变有票、热门日期释放、余量降低或 DemandLevel 升高。
+- **PriceDataAvailability（价格数据可用性）** — 描述某个 WatchItem 当前可拿到的数据深度，例如有历史价格序列、只有当前报价、来源暂不可用或被平台额度限制。历史不足时 Prediction 必须降低置信度并说明原因。
+- **WatchDataFile（盯盘数据文件）** — 云端结构化盯盘存储的 append-only 导出/同步产物，记录 PricePoint、AvailabilityPoint、PriceEvent、AvailabilityEvent 与通知判断结果。云端结构化存储是真相源；文件用于审计、增量同步和给本地模型读取，不承担唯一数据库职责。避免继续称作 PriceDataFile，除非只讨论旧称。
+- **PriceEvent（价格事件）** — 一次值得被系统记录或提醒的价格变化，例如触达目标价、显著降价或快速上涨。是否通知用户由盯盘策略决定；预约与库存变化使用 AvailabilityEvent。
+- **NotificationPolicy（提醒策略）** — 判断 PriceEvent 是否通知用户的规则集合。确定性事件优先由规则直接处理；只有小幅波动、连续趋势、临近出行等边界情况才交给云端模型结合 WatchPlan 判断。
 - **Prediction（价格预测）** — 针对某 WatchItem 的未来价格**区间**（下界 / 上界）、**建议下单时间段**、**置信度**。端侧推理产物；按 PRD §2.4 必须区间 + 置信度 + 免责，禁止单点「神预测」与诱导措辞。
+- **ForecastEngine（预测引擎）** — 可替换的价格趋势预测组件，读取 PricePoint 时间序列并产出 Prediction 所需的区间、分位数或趋势信号。产品不绑定单一模型；默认组合是专用时间序列预测、规则回退，以及本地/云端 LLM 解释。
+- **PredictionRefresh（预测刷新）** — 本地模型对 WatchItem 的 Prediction 重新计算过程。默认只对有新 PricePoint / AvailabilityPoint 的 WatchItem 和用户当前查看项重算；总览页展示上次预测与新增数据摘要，避免每次打开 App 都全量重算。
 
 ## 记忆域 (Memory)
 
@@ -39,7 +59,8 @@
 ## 流程与模式 (Process & Modes)
 
 - **攻略搜集 skill** — 出发前的深度研究流程：端侧模型编排检索官方 API、评可信度、按风格匹配，产出 GuideCard 与行程骨架（Trip/Day/Stop/Place）。对应 PRD §5.1。
-- **定时盯盘 skill** — 两段式：服务器侧对 WatchItem 周期性采集 PricePoint（无 LLM）+ 端侧模型读序列产出 Prediction。对应 PRD §2 / §5。
+- **定时盯盘 skill** — 两段式：端侧模型先把 WatchPlan 拆解为可执行的监控参数；云端按参数周期性采集 PricePoint，并判断 PriceEvent 是否需要通知；端侧模型在 App 打开或手动更新时读取价格序列产出 Prediction。对应 PRD §2 / §5。
+- **ToolManifest（工具清单）** — 本地模型可调用工具的机器可读契约，定义工具名、参数、枚举、必填项与返回结构。可用 tools 介绍应由 ToolManifest 对应生成或维护，给本地模型与人类阅读。
 - **快速模式** — 默认的规划 Agent 模式；会使用 Qwen 思考能力，把生成规划页面的信息整理成任务，经过搜索、攻略正文、结构化专辑生成等有界步骤产出 Trip。名称保留“快速”是产品入口语言，不表示非思考。
 - **深度搜索模式** — 暂时隐藏的增强规划模式；用于后续更长链路、更高等待容忍度的攻略搜集和对比优化。_Avoid_: 深度研究模式。
 - **规划 Agent Loop** — 快速模式里的有界规划流程，由 Swift 拥有控制流，按固定步骤调用模型、搜索 skill 和结构化专辑生成 skill。自由探索式 agent loop 留给深度搜索模式。
