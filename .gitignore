@@ -20,3 +20,4 @@ backend/node_modules/
 # cache
 ios-prototype/TravellingPrototype.xcodeproj/xcuserdata/*
 handoff.md
+ios-prototype/.derivedData/

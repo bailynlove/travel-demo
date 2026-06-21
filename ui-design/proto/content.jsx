@@ -2,9 +2,27 @@
 const { Icon, Photo, Badge } = window;
 
 const PAD_BOTTOM = 168; // clear the floating in-progress bar + glass dock
+const HOME_SLOGANS = {
+  pendingDeparture: '下一站在等你',
+  inProgress: '正在路上',
+  finished: '旅程已成章',
+};
+
+function homeSloganFor({ hasUpcoming = false, trips = [] }) {
+  const statuses = trips.map((trip) => trip.m || trip.status || trip.badge).filter(Boolean);
+  if (statuses.some((status) => status === '行程中')) return HOME_SLOGANS.inProgress;
+  if (hasUpcoming || statuses.some((status) => ['盯盘中', '规划中', '已确认', '草稿'].includes(status))) return HOME_SLOGANS.pendingDeparture;
+  if (statuses.some((status) => ['已完成', '已结束', '游记'].includes(status))) return HOME_SLOGANS.finished;
+  return HOME_SLOGANS.pendingDeparture;
+}
 
 // ── 主页 ──────────────────────────────────────────────────────────────────
 function HomeContent({ onOpenMe }) {
+  const trips = [
+    { t: '滇西环线', s: '大理 · 丽江 · 香格里拉', m: '行程中', mc: 'var(--brand)', tone: 'sage', n: '第 3 天 / 8' },
+    { t: '周末·莫干山', s: '裸心谷 · 露营', m: '已完成', mc: 'var(--ink-3)', tone: 'sand', n: '已写游记' },
+    { t: '北海道·雪', s: '札幌 · 小樽 · 富良野', m: '草稿', mc: 'var(--ochre)', tone: 'sky', n: '5 个停留点' },
+  ];
   return (
     <div style={{ height: '100%', overflow: 'auto' }}>
       <div style={{ padding: '2px 22px ' + PAD_BOTTOM + 'px' }}>
@@ -28,7 +46,7 @@ function HomeContent({ onOpenMe }) {
 
         <div style={{ marginBottom: 18 }}>
           <div style={{ fontSize: 13, color: 'var(--ink-3)', fontWeight: 500 }}>六月 · 上海多云</div>
-          <h1 className="lr-serif" style={{ fontSize: 29, fontWeight: 600, margin: '3px 0 0', letterSpacing: '0.01em' }}>你好，准备出发</h1>
+          <h1 className="lr-serif" style={{ fontSize: 29, fontWeight: 600, margin: '3px 0 0', letterSpacing: '0.01em' }}>{homeSloganFor({ hasUpcoming: true, trips })}</h1>
         </div>
 
         {/* 即将出发 */}
@@ -70,11 +88,7 @@ function HomeContent({ onOpenMe }) {
           <span style={{ fontSize: 13, color: 'var(--brand-deep)', fontWeight: 500 }}>全部 8</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {[
-            { t: '滇西环线', s: '大理 · 丽江 · 香格里拉', m: '行程中', mc: 'var(--brand)', tone: 'sage', n: '第 3 天 / 8' },
-            { t: '周末·莫干山', s: '裸心谷 · 露营', m: '已完成', mc: 'var(--ink-3)', tone: 'sand', n: '已写游记' },
-            { t: '北海道·雪', s: '札幌 · 小樽 · 富良野', m: '草稿', mc: 'var(--ochre)', tone: 'sky', n: '5 个停留点' },
-          ].map((c, i) => (
+          {trips.map((c, i) => (
             <div key={i} style={{ display: 'flex', gap: 13, alignItems: 'center', background: 'var(--card)', borderRadius: 18, padding: 10, border: '1px solid var(--hairline)' }}>
               <Photo label="" height={64} style={{ width: 64, flexShrink: 0 }} radius={13} tone={c.tone} />
               <div style={{ flex: 1, minWidth: 0 }}>

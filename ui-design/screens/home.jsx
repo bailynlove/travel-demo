@@ -1,6 +1,20 @@
 // home.jsx — 首页 / 我的旅行列表 · 3 个方向
 const { StatusBar, TabBar, Photo, Icon, Chip, Badge } = window;
 
+const HOME_SLOGANS = {
+  pendingDeparture: '下一站在等你',
+  inProgress: '正在路上',
+  finished: '旅程已成章',
+};
+
+function homeSloganFor({ hasUpcoming = false, trips = [] }) {
+  const statuses = trips.map((trip) => trip.m || trip.status || trip.badge).filter(Boolean);
+  if (statuses.some((status) => status === '行程中')) return HOME_SLOGANS.inProgress;
+  if (hasUpcoming || statuses.some((status) => ['盯盘中', '规划中', '已确认', '草稿'].includes(status))) return HOME_SLOGANS.pendingDeparture;
+  if (statuses.some((status) => ['已完成', '已结束', '游记'].includes(status))) return HOME_SLOGANS.finished;
+  return HOME_SLOGANS.pendingDeparture;
+}
+
 function HomeShell({ children, bg = 'var(--paper)', active = 'home', dark, tabItems }) {
   return (
     <div className="lr-screen" style={{ width: '100%', height: '100%', background: bg, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -13,13 +27,17 @@ function HomeShell({ children, bg = 'var(--paper)', active = 'home', dark, tabIt
 
 // ───────────────────────── A · 杂志列表 ─────────────────────────
 function HomeA() {
+  const trips = [
+    { t: '滇西环线', s: '大理 · 丽江 · 香格里拉', m: '规划中', mc: 'var(--ochre)', tone: 'sage', n: '8 个停留点' },
+    { t: '周末·莫干山', s: '裸心谷 · 露营', m: '已完成', mc: 'var(--ink-3)', tone: 'sand', n: '已写游记' },
+  ];
   return (
     <HomeShell>
       <div style={{ padding: '4px 24px 20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontSize: 13.5, color: 'var(--ink-3)', fontWeight: 500 }}>六月 · 上海多云</div>
-            <h1 className="lr-serif" style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 0', letterSpacing: '0.01em' }}>你好，准备出发</h1>
+            <h1 className="lr-serif" style={{ fontSize: 30, fontWeight: 600, margin: '4px 0 0', letterSpacing: '0.01em' }}>{homeSloganFor({ hasUpcoming: true, trips })}</h1>
           </div>
           <div style={{ width: 44, height: 44, borderRadius: 22, background: 'var(--paper-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--hairline)' }}>
             <Icon name="bell" size={21} color="var(--ink-2)" />
@@ -66,10 +84,7 @@ function HomeA() {
         <span style={{ fontSize: 13, color: 'var(--brand-deep)', fontWeight: 500 }}>全部 8</span>
       </div>
       <div style={{ padding: '12px 24px 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {[
-          { t: '滇西环线', s: '大理 · 丽江 · 香格里拉', m: '规划中', mc: 'var(--ochre)', tone: 'sage', n: '8 个停留点' },
-          { t: '周末·莫干山', s: '裸心谷 · 露营', m: '已完成', mc: 'var(--ink-3)', tone: 'sand', n: '已写游记' },
-        ].map((c, i) => (
+        {trips.map((c, i) => (
           <div key={i} style={{ display: 'flex', gap: 13, alignItems: 'center', background: 'var(--card)', borderRadius: 18, padding: 10, border: '1px solid var(--hairline)' }}>
             <Photo label="cover" height={64} style={{ width: 64, flexShrink: 0 }} radius={13} tone={c.tone} />
             <div style={{ flex: 1, minWidth: 0 }}>

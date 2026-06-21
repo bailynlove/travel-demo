@@ -73,6 +73,23 @@ extension Bundle {
     }
 }
 
+public enum HomeTripPhase: String, Codable, Equatable, Sendable {
+    case pendingDeparture
+    case inProgress
+    case finished
+
+    public var slogan: String {
+        switch self {
+        case .pendingDeparture:
+            "下一站在等你"
+        case .inProgress:
+            "正在路上"
+        case .finished:
+            "旅程已成章"
+        }
+    }
+}
+
 public struct HomeContent: Codable, Equatable, Sendable {
     public let dateWeatherText: String
     public let greeting: String
@@ -767,6 +784,16 @@ public final class SwiftDataTripRepository {
         stripped.pricePoints = []
         let payload = try encoder.encode(stripped)
         try upsertWatchItem(stripped, tripID: tripID, payload: payload)
+        try context.save()
+    }
+
+    public func setWatchItemsActive(tripID: String, enabled: Bool) throws {
+        for row in try watchRows(tripID: tripID) {
+            var item = try decoder.decode(DomainWatchItem.self, from: row.payload)
+            item.isActive = enabled
+            item.pricePoints = []
+            row.payload = try encoder.encode(item)
+        }
         try context.save()
     }
 

@@ -1,0 +1,3 @@
+# Quota-Limited Refreshes Prioritize Actionable Jobs
+
+When ProviderQuota cannot cover every due MonitorJob, Freego schedules refreshes by RefreshPriority rather than FIFO or equal round-robin: current detail views and pre-OfficialChannelAction verification first, then imminent travel or sale windows, then items near TargetPrice or with high volatility / prediction uncertainty, with ordinary low-risk jobs deferred. Deferred jobs must be visible in WatchRunTrace or WatchActivitySummary with a human-readable reason and next attempt time. This sacrifices strict fairness across jobs, but spends limited API calls where they most affect the user's decision.

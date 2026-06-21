@@ -401,6 +401,7 @@ public final class ProductStore {
     public private(set) var trips: [DomainTrip] = []
     public private(set) var currentTripID: String?
     public private(set) var currentProjection: TripNowTrip
+    public private(set) var watchItemsRevision: Int = 0
 
     private let repository: SwiftDataTripRepository
     private let albumToken: TripAlbumThemeColorToken
@@ -482,6 +483,36 @@ public final class ProductStore {
         (try? repository.watchItems(tripID: id)) ?? []
     }
 
+    public func setWatchItemsActive(forTripID id: String, enabled: Bool) {
+        let existingItems = (try? repository.watchItems(tripID: id)) ?? []
+        if existingItems.isEmpty && enabled, let trip = try? repository.loadTrip(id: id) {
+            let draft = WatchPlanBuilder().enableWatch(for: trip, categories: Self.watchCategories(for: trip))
+            let plan = WatchPlanBuilder().confirm(draft)
+            for item in plan.items {
+                try? repository.saveWatchItem(item, tripID: id)
+            }
+        } else if !existingItems.isEmpty {
+            try? repository.setWatchItemsActive(tripID: id, enabled: enabled)
+        }
+        watchItemsRevision += 1
+        refresh()
+    }
+
+    private static func watchCategories(for trip: DomainTrip) -> [WatchCategory] {
+        var categories: [WatchCategory] = []
+        if !trip.origin.isEmpty && !trip.destinations.isEmpty {
+            categories.append(.transportation)
+        }
+        let stops = trip.days.flatMap(\.stops)
+        if stops.contains(where: { $0.kind == .lodging }) {
+            categories.append(.lodging)
+        }
+        if stops.contains(where: { $0.kind == .attraction && $0.budgetCents != nil }) {
+            categories.append(.tickets)
+        }
+        return categories.isEmpty ? [.transportation] : categories
+    }
+
     public func selectTrip(id: String) {
         currentTripID = id
         refresh()
@@ -514,11 +545,24 @@ public final class ProductStore {
         }
         return HomeContent(
             dateWeatherText: fallback.dateWeatherText,
-            greeting: fallback.greeting,
+            greeting: homeGreeting(fallback: fallback.greeting, now: now),
             upcoming: upcoming,
             tripCountText: "全部 \(trips.count)",
             trips: tripSummaries(limit: limit)
         )
+    }
+
+    public func homeTripPhase(now: Date = Date()) -> HomeTripPhase? {
+        if trips.contains(where: { isTripInProgress($0, now: now) }) {
+            return .inProgress
+        }
+        if trips.contains(where: { isTripPendingDeparture($0, now: now) }) {
+            return .pendingDeparture
+        }
+        if trips.contains(where: { isTripFinished($0, now: now) }) {
+            return .finished
+        }
+        return nil
     }
 
     public func tripSummaries(limit: Int? = nil) -> [HomeTripSummary] {
@@ -587,6 +631,27 @@ public final class ProductStore {
         // endDate is inclusive: a trip ending today is still 旅行中 today.
         let endInclusive = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: startOfDay(end)) ?? end
         return now >= start && now < endInclusive
+    }
+
+    private func homeGreeting(fallback: String, now: Date) -> String {
+        homeTripPhase(now: now)?.slogan ?? fallback
+    }
+
+    private func isTripPendingDeparture(_ trip: DomainTrip, now: Date) -> Bool {
+        if trip.status == .inProgress || trip.status == .finished {
+            return false
+        }
+        guard let start = Self.tripDateFormatter.date(from: trip.startDate) else {
+            return trip.status == .draft || trip.status == .planning || trip.status == .confirmed
+        }
+        return start > now
+    }
+
+    private func isTripFinished(_ trip: DomainTrip, now: Date) -> Bool {
+        if trip.status == .finished { return true }
+        guard let end = Self.tripDateFormatter.date(from: trip.endDate) else { return false }
+        let endInclusive = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: startOfDay(end)) ?? end
+        return now >= endInclusive
     }
 
     private func currentDayIndex(for trip: DomainTrip, now: Date) -> Int {
