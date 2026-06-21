@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		184C81892FD69D860078CBA4 /* MNN.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 184C81882FD69D860078CBA4 /* MNN.framework */; };
+		18732AF62FE80B1A009D31F5 /* Qwen3-5-2B in Resources */ = {isa = PBXBuildFile; fileRef = 18732AF52FE80B1A009D31F5 /* Qwen3-5-2B */; };
 		187B1C692FDA57640003D87F /* adjustment-memory.sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100040 /* adjustment-memory.sample.json */; };
 		187B1C6A2FDA57640003D87F /* adjustment-preserve-fushimi-sunset.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100044 /* adjustment-preserve-fushimi-sunset.json */; };
 		187B1C6B2FDA57640003D87F /* create-catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100045 /* create-catalog.json */; };
@@ -30,11 +31,11 @@
 		8F01A9B72A3C4D5E0010001D /* ProductMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E0010001E /* ProductMemory.swift */; };
 		8F01A9B72A3C4D5E0010001F /* ProductAgentRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100020 /* ProductAgentRuntime.swift */; };
 		8F01A9B72A3C4D5E00100021 /* ProductWatchPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100022 /* ProductWatchPlan.swift */; };
-		BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */ = {isa = PBXBuildFile; fileRef = BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		184C81882FD69D860078CBA4 /* MNN.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MNN.framework; path = Frameworks/MNN.framework; sourceTree = "<group>"; };
+		18732AF52FE80B1A009D31F5 /* Qwen3-5-2B */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Qwen3-5-2B"; path = "../../../2-Area/ai-tools/MNN/transformers/llm/export/Qwen3-5-2B"; sourceTree = "<group>"; };
 		188BEFF32FD6C5580048B573 /* MNNLLMBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MNNLLMBridge.h; sourceTree = "<group>"; };
 		188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MNNLLMBridge.mm; sourceTree = "<group>"; };
 		188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MNNLLMEngine.swift; sourceTree = "<group>"; };
@@ -60,7 +61,6 @@
 		8F01A9B72A3C4D5E00100048 /* place-sources.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "place-sources.json"; sourceTree = "<group>"; };
 		8F01A9B72A3C4D5E0010004A /* decision-assist.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "decision-assist.json"; sourceTree = "<group>"; };
 		8F01A9B72A3C4D5E0010004B /* journal-day3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "journal-day3.json"; sourceTree = "<group>"; };
-		BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Qwen3-5-2B"; path = "../../MNN/transformers/llm/export/Qwen3-5-2B"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -97,7 +97,7 @@
 		8F01A9B72A3C4D5E00100005 = {
 			isa = PBXGroup;
 			children = (
-				BEECA4E92FE2D1660044CB58 /* Qwen3-5-2B */,
+				18732AF52FE80B1A009D31F5 /* Qwen3-5-2B */,
 				8F01A9B72A3C4D5E00100006 /* FreegoPrototype */,
 				8F01A9B72A3C4D5E00100014 /* FreegoPrototypeCore */,
 				184C81872FD69D860078CBA4 /* Frameworks */,
@@ -215,9 +215,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */,
 				187B1C692FDA57640003D87F /* adjustment-memory.sample.json in Resources */,
 				187B1C6A2FDA57640003D87F /* adjustment-preserve-fushimi-sunset.json in Resources */,
+				18732AF62FE80B1A009D31F5 /* Qwen3-5-2B in Resources */,
 				187B1C6B2FDA57640003D87F /* create-catalog.json in Resources */,
 				187B1C6C2FDA57640003D87F /* decision-assist.json in Resources */,
 				187B1C6D2FDA57640003D87F /* home.json in Resources */,
@@ -375,7 +375,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NCLNM45LJZ;
+				DEVELOPMENT_TEAM = 8FW747QAQD;
 				ENABLE_PREVIEWS = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -396,7 +396,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
-				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.FreegoPrototype;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cbr.FreegoPrototype;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -412,7 +412,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NCLNM45LJZ;
+				DEVELOPMENT_TEAM = 8FW747QAQD;
 				ENABLE_PREVIEWS = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -433,7 +433,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -D MNN_ENABLED";
-				PRODUCT_BUNDLE_IDENTIFIER = com.bailynlove.FreegoPrototype;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cbr.FreegoPrototype;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;

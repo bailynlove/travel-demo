@@ -1311,6 +1311,98 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
     }
 
+    /// Some MNN chat-template outputs strip the outer JSON-string quotes from
+    /// the tool parameter but leave the draft internals escaped (`\"`, `\\n`).
+    /// Host dispatch must still decode the parameter and build/save the album.
+    func testQuickPlanningDispatchesHalfEscapedHermesAlbumToolCall() async throws {
+        let guideSummary = "攻略摘要：故宫中轴线慢走，傍晚北海公园看水面。"
+        let halfEscapedDraft = #"""
+        {
+          \"title\":\"日落北京漫步、美食清淡家常\",
+          \"subtitle\":\"上海出发・两天休闲漫游指南\\n\",
+          \"days\":[
+            {
+              \"city\":\"北京\",
+              \"theme\":\"日落北京漫步、美食清淡家常\",
+              \"stops\":[
+                {
+                  \"name\":\"故宫\",
+                  \"kind\":\"景点\",
+                  \"timeHint\":\"太和殿\",
+                  \"durationHint\":\"\",
+                  \"note\":\"中轴线起点，初来可先观太和殿。\"
+                },
+                {
+                  \"name\":\"中国长城（八达岭）\",
+                  \"kind\":\"自然\",
+                  \"timeHint\":\"徒步两小时上下山\",
+                  \"durationHint\":\"\"
+                }
+              ]
+            },
+            {
+              \"city\":\"北京\",
+              \"theme\":\"日落北京漫步、美食清淡家常\",
+              \"stops\":[
+                {
+                  \"name\":\"维斯特酒店北京天安门大栅栏西街店\",
+                  \"kind\":\"住宿\",
+                  \"timeHint\":\"入住时登记退房即可。\"
+                },
+                {
+                  \"name\":\"胡同深处的私房菜馆\",
+                  \"kind\":\"餐厅\",
+                  \"timeHint\":\"晚餐时段（非正餐）\",
+                  \"durationHint\":\"\"
+                }
+              ]
+            }
+          ]
+        }
+        """#
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=draft>
+        \(halfEscapedDraft)
+        </parameter>
+        </function>
+        </tool_call>
+        """
+        let request = planRequest(destinations: ["北京"])
+        let parsedCalls = HermesToolCallParser.parse(albumToolCall)
+        XCTAssertEqual(parsedCalls.count, 1)
+        XCTAssertEqual(parsedCalls.first?.name, "buildTravelAlbum")
+        XCTAssertNotNil(parsedCalls.first?.arguments["draft"])
+        let dispatchedAlbum = TravelAlbumToolDispatcher.album(
+            from: LLMResponse(text: albumToolCall, toolCalls: []),
+            streamedText: "",
+            request: request
+        )
+        XCTAssertEqual(dispatchedAlbum?.title, "日落北京漫步、美食清淡家常")
+
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(query: "落日黄昏北京", destination: "北京"),
+            guideSummary,
+            albumToolCall
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "日落北京漫步、美食清淡家常")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "故宫")
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertTrue(session.messages[1].thinkingText.contains("<tool_call>"))
+        XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
+        XCTAssertFalse(session.messages[1].text.contains("\\\"title\\\""))
+    }
+
     /// MNN native chat templates commonly emit JSON tool calls rather than the
     /// Hermes XML variant. Host dispatch still owns building/saving the album.
     func testQuickPlanningDispatchesNativeJSONAlbumToolCall() async throws {
@@ -1349,6 +1441,72 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "西湖")
         XCTAssertFalse(session.messages[1].text.contains("tool_call"))
         XCTAssertFalse(session.messages[1].text.contains("buildTravelAlbum"))
+    }
+
+    /// #160 — the model may emit a `buildTravelAlbum` native tool call whose
+    /// `arguments` IS the draft directly (title/destinations/days), not wrapped
+    /// in a `draft` key. This is the common MNN native-tool shape; previously it
+    /// fell through to `.noAlbumFence` and produced no album.
+    func testQuickPlanningDispatchesNativeAlbumToolCallWithDraftAsArgumentsDirectly() async throws {
+        let guideSummary = "攻略摘要：西湖清晨慢走，下午去湖滨。"
+        // arguments is the draft object itself — no `draft` wrapper.
+        let draftArguments = albumDraftJSON(title: "杭州慢游")
+        let nativeToolCall = """
+        {
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "buildTravelAlbum",
+                "arguments": \(draftArguments)
+              }
+            }
+          ]
+        }
+        """
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(),
+            guideSummary,
+            nativeToolCall
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "杭州慢游", "draft-as-arguments must still build an album")
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "西湖")
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    /// #160 — a `buildTravelAlbum` native tool call whose `arguments` is a
+    /// JSON string containing the draft (some runtimes stringify arguments).
+    func testQuickPlanningDispatchesNativeAlbumToolCallWithStringifiedDraftArguments() async throws {
+        let guideSummary = "攻略摘要：西湖清晨慢走。"
+        let draftString = albumDraftJSON(title: "杭州慢游")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "  ", with: " ")
+        let escaped = try XCTUnwrap(String(data: JSONEncoder().encode(draftString), encoding: .utf8))
+        let nativeToolCall = """
+        {
+          "name": "buildTravelAlbum",
+          "arguments": \(escaped)
+        }
+        """
+        let engine = ScriptedLLMEngine(responses: [searchTasksJSON(), guideSummary, nativeToolCall])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "杭州慢游")
+        XCTAssertNil(session.messages[1].generationError)
     }
 
     /// Device outputs may include richer prose fields and kind aliases such as

@@ -1202,6 +1202,9 @@ public enum TravelAlbumToolDispatcher {
            let decoded = try? JSONDecoder().decode(String.self, from: data) {
             payloads.append(decoded.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        if let decoded = decodedEscapedParameterFragment(trimmed) {
+            payloads.append(decoded)
+        }
 
         var seen: Set<String> = []
         return payloads.filter { payload in
@@ -1209,6 +1212,35 @@ public enum TravelAlbumToolDispatcher {
             seen.insert(payload)
             return true
         }
+    }
+
+    private static func decodedEscapedParameterFragment(_ rawValue: String) -> String? {
+        guard rawValue.contains(#"\""#) || rawValue.contains(#"\n"#) else { return nil }
+
+        var quoted = "\""
+        var previousWasBackslash = false
+        for character in rawValue {
+            switch character {
+            case "\"":
+                quoted += previousWasBackslash ? "\"" : "\\\""
+            case "\n":
+                quoted += "\\n"
+            case "\r":
+                quoted += "\\r"
+            case "\t":
+                quoted += "\\t"
+            default:
+                quoted.append(character)
+            }
+            previousWasBackslash = character == "\\"
+        }
+        quoted += "\""
+
+        guard let data = quoted.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(String.self, from: data)
+        else { return nil }
+
+        return decoded.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
