@@ -3,6 +3,5 @@
 .gstack/
 
 # cache
-ios-prototype/TravellingPrototype.xcodeproj/project.xcworkspace/xcuserdata/bailynlove.xcuserdatad/UserInterfaceState.xcuserstate
 ios-prototype/TravellingPrototype.xcodeproj/xcuserdata/*
 handoff.md

@@ -159,6 +159,17 @@ final class ProductDeepResearchTests: XCTestCase {
                       "planning prompts must request the enlarged output budget")
     }
 
+    /// #149/#151 — the fast-planning album ceiling leaves enough room for a
+    /// complete slimmed multi-day album so it isn't truncated on-device. The real
+    /// device truncated a 2-day album at 8192, so the floor must exceed that
+    /// substantially.
+    func testFastAlbumOutputLimitFitsCompleteAlbum() {
+        let twoDay = PlanningTokenBudget.fastAlbumOutputLimit(dayCount: 2)
+        XCTAssertGreaterThan(twoDay, 16384, "2-day album floor must exceed the 16384 truncation point seen on device")
+        // Scales with trip length.
+        XCTAssertGreaterThan(PlanningTokenBudget.fastAlbumOutputLimit(dayCount: 10), twoDay)
+    }
+
     /// #100 — the enlarged budget is reserved for the planning path. Quick assist
     /// and other non-planning turns keep the default (nil) ceiling so they don't
     /// accidentally allow long outputs.
@@ -260,6 +271,70 @@ final class ProductDeepResearchTests: XCTestCase {
 
         guard case .parseFailure(_, let reason, _) = outcome else {
             return XCTFail("an album with no days must not fall back to the template trip")
+        }
+        XCTAssertEqual(reason, .incompleteAlbum)
+    }
+
+    /// Device regression — a complete fenced JSON blob can still be low-quality
+    /// if the model fills core album fields with empty placeholders. That must
+    /// fail validation instead of saving a Trip full of blank Place / Stop data.
+    func testAlbumWithBlankCoreContentYieldsParseFailure() async {
+        let blank = """
+        ```json
+        {
+          "title": "上海 · 杭州 2 日",
+          "destinations": ["杭州"],
+          "dayCount": 2,
+          "cover": { "title": "", "subtitle": "", "themeColorToken": "kansaiEarlySummerCover" },
+          "trip": {
+            "title": "",
+            "subtitle": "",
+            "todayIndex": 0,
+            "albumThemeColorToken": "kansaiEarlySummerCover",
+            "days": [
+              { "id": 0, "city": "", "theme": "", "tone": "terra",
+                "stops": [ { "id": "", "time": "09:00", "kind": "景点", "name": "", "duration": "60m", "tone": "terra" } ] }
+            ]
+          }
+        }
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["q", "e", blank])
+
+        let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
+
+        guard case .parseFailure(_, let reason, _) = outcome else {
+            return XCTFail("blank core album fields must not save a low-quality Trip")
+        }
+        XCTAssertEqual(reason, .incompleteAlbum)
+    }
+
+    /// Device regression — null placeholders are valid JSON but invalid album
+    /// content. They should be reported as an unusable album, not as truncation.
+    func testAlbumWithNullCoreContentYieldsIncompleteAlbumFailure() async {
+        let nulls = """
+        ```json
+        {
+          "title": "上海 · 杭州 2 日",
+          "destinations": ["杭州"],
+          "dayCount": 2,
+          "cover": { "title": null, "subtitle": null, "themeColorToken": "kansaiEarlySummerCover" },
+          "trip": {
+            "title": "上海 · 杭州 2 日",
+            "subtitle": "杭州 2 天",
+            "todayIndex": 0,
+            "albumThemeColorToken": "kansaiEarlySummerCover",
+            "days": []
+          }
+        }
+        ```
+        """
+        let engine = ScriptedLLMEngine(responses: ["q", "e", nulls])
+
+        let outcome = await DeepResearchPlanner().plan(request: ProductStore.defaultRequest, engine: engine)
+
+        guard case .parseFailure(_, let reason, _) = outcome else {
+            return XCTFail("null placeholders must not save a low-quality Trip")
         }
         XCTAssertEqual(reason, .incompleteAlbum)
     }

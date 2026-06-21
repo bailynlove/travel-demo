@@ -19,6 +19,11 @@ NS_ASSUME_NONNULL_BEGIN
             maxNewTokens:(NSInteger)maxNewTokens
                   onToken:(void (^_Nullable)(NSString *chunk))onToken;
 
+/// Clears the runtime's KV cache / conversation state. Call between independent
+/// turns (the Agent Loop nodes are independent prompts) so memory doesn't
+/// accumulate across the 3 heavy nodes and get the app killed. Blocking-ish.
+- (void)resetSession;
+
 /// Linked-runtime probe for the #22 status surface.
 + (NSString *)runtimeVersion;
 

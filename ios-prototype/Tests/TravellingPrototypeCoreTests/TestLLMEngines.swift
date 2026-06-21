@@ -7,6 +7,7 @@ import Foundation
 actor ScriptedLLMEngine: LLMEngine {
     private var responses: [String]
     private(set) var prompts: [Prompt] = []
+    private(set) var modes: [ThinkMode] = []
     private let metrics: LLMResponseMetrics?
 
     init(responses: [String], metrics: LLMResponseMetrics? = LLMResponseMetrics(prefillTokensPerSecond: 120, decodeTokensPerSecond: 40)) {
@@ -18,6 +19,7 @@ actor ScriptedLLMEngine: LLMEngine {
 
     func generate(_ prompt: Prompt, mode: ThinkMode, tools: [ToolSpec], onToken: (@Sendable (String) -> Void)?) async -> LLMResponse {
         prompts.append(prompt)
+        modes.append(mode)
         let text = responses.isEmpty ? "" : responses.removeFirst()
         if let onToken {
             for character in text {
@@ -28,8 +30,63 @@ actor ScriptedLLMEngine: LLMEngine {
     }
 }
 
+/// Records, per generate call, whether the caller requested streaming (non-nil
+/// `onToken`). Used to assert the Agent Loop streams a given node. Returns the
+/// scripted response, streaming it when onToken is provided.
+actor StreamingProbeLLMEngine: LLMEngine {
+    private var responses: [String]
+    private(set) var prompts: [Prompt] = []
+    private(set) var streamedCallFlags: [Bool] = []
+
+    init(responses: [String]) {
+        self.responses = responses
+    }
+
+    func generate(_ prompt: Prompt, mode: ThinkMode, tools: [ToolSpec], onToken: (@Sendable (String) -> Void)?) async -> LLMResponse {
+        prompts.append(prompt)
+        let text = responses.isEmpty ? "" : responses.removeFirst()
+        let didStream = onToken != nil
+        streamedCallFlags.append(didStream)
+        if let onToken {
+            for character in text {
+                onToken(String(character))
+            }
+        }
+        return LLMResponse(text: text, toolCalls: [], metrics: LLMResponseMetrics(prefillTokensPerSecond: 120, decodeTokensPerSecond: 40))
+    }
+}
+
+/// Streams scripted responses through `onToken`, but can return an empty final
+/// text for selected calls. Mirrors device engines whose UI stream is complete
+/// while the final response buffer is empty or unavailable.
+actor StreamOnlyLLMEngine: LLMEngine {
+    private var responses: [String]
+    private let emptyFinalTextCallIndexes: Set<Int>
+    private var callCount = 0
+    private(set) var prompts: [Prompt] = []
+
+    init(responses: [String], emptyFinalTextCallIndexes: Set<Int>) {
+        self.responses = responses
+        self.emptyFinalTextCallIndexes = emptyFinalTextCallIndexes
+    }
+
+    func generate(_ prompt: Prompt, mode: ThinkMode, tools: [ToolSpec], onToken: (@Sendable (String) -> Void)?) async -> LLMResponse {
+        callCount += 1
+        prompts.append(prompt)
+        let text = responses.isEmpty ? "" : responses.removeFirst()
+        if let onToken {
+            for character in text {
+                onToken(String(character))
+            }
+        }
+        let finalText = emptyFinalTextCallIndexes.contains(callCount) ? "" : text
+        return LLMResponse(text: finalText, toolCalls: [], metrics: LLMResponseMetrics(prefillTokensPerSecond: 120, decodeTokensPerSecond: 40))
+    }
+}
+
 actor PromptAwareLLMEngine: LLMEngine {
     private(set) var prompts: [Prompt] = []
+    private(set) var toolBatches: [[ToolSpec]] = []
     private var callCount = 0
     private let responder: @Sendable (Prompt, Int) -> String
 
@@ -39,6 +96,7 @@ actor PromptAwareLLMEngine: LLMEngine {
 
     func generate(_ prompt: Prompt, mode: ThinkMode, tools: [ToolSpec], onToken: (@Sendable (String) -> Void)?) async -> LLMResponse {
         prompts.append(prompt)
+        toolBatches.append(tools)
         callCount += 1
         let text = responder(prompt, callCount)
         if let onToken {

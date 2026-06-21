@@ -622,6 +622,24 @@ public final class ProductStore {
 public enum PlanningTokenBudget {
     /// The runtime's default output ceiling (MNNLLMEngine max_new_tokens default).
     public static let baseOutputLimit = 1_024
+    /// Fast-planning search-task decomposition is structured JSON, not prose.
+    public static let fastSearchTaskOutputLimit = 768
+    /// Fast-planning guide summary is visible prose, but should stay compact.
+    public static let fastGuideOutputLimit = 1_536
+    /// #149/#151 — fast-planning album JSON needs enough output room for a
+    /// complete multi-day album. The real device truncated 2-day albums at 4096,
+    /// 8192, and 16384 tokens, so the floor is raised well above that. KV cache
+    /// is reset per node (#150), so the larger output ceiling no longer drives
+    /// excessive peak memory.
+    public static func fastAlbumOutputLimit(dayCount: Int) -> Int {
+        max(32768, dayCount * 4096 + 28672)
+    }
+    /// #153 — the fast album node now asks for a compact AlbumDraft; Swift builds
+    /// the full TravelPlanAlbum, so the model no longer needs the large full-JSON
+    /// output ceiling.
+    public static func fastAlbumDraftOutputLimit(dayCount: Int) -> Int {
+        max(2048, dayCount * 512 + 1024)
+    }
     /// Planning path output ceiling: ~10x the default, so album JSON / multi-day
     /// plans aren't truncated mid-stream and fall back to template data (#101).
     public static let deepOutputLimit = baseOutputLimit * 10
@@ -630,6 +648,10 @@ public enum PlanningTokenBudget {
 /// Why a planning turn did not yield a model-driven album (#101). The planner
 /// never silently substitutes the deterministic template trip for a failed parse;
 /// it surfaces one of these reasons so the conversation can show a retry state.
+///
+/// #123 — fast-planning stages carry their own stage-specific failure reasons so
+/// an early-stage failure (search decomposition, search execution, guide summary)
+/// is never mislabelled as a generic "专辑" failure.
 public enum PlanningParseFailureReason: String, Equatable, Sendable {
     /// No ```json album block in the model output at all.
     case noAlbumFence
@@ -639,13 +661,27 @@ public enum PlanningParseFailureReason: String, Equatable, Sendable {
     case truncatedJSON
     /// The album decoded but lacks the fields needed for a real plan (e.g. no days).
     case incompleteAlbum
+    /// #123 — the first node failed to produce structured search tasks.
+    case searchTaskDecompositionFailed
+    /// #123 — the backend Search Skill Proxy failed for a task.
+    case searchExecutionFailed
+    /// #123 — the guide-summary node failed to produce readable guide text.
+    case guideSummaryFailed
+    /// #123 — the album-generation node ran but did not yield a usable album
+    /// (distinct from the album-JSON parse reasons above, which still apply when
+    /// JSON is present but malformed).
+    case albumGenerationFailed
 
     public var displayMessage: String {
         switch self {
         case .noAlbumFence: "模型未返回结构化规划专辑。"
-        case .incompleteFence: "模型返回的规划专辑格式不完整。"
-        case .truncatedJSON: "模型输出被截断，规划专辑解析失败。"
+        case .incompleteFence: "专辑输出被截断。"
+        case .truncatedJSON: "专辑输出被截断。"
         case .incompleteAlbum: "模型返回的规划专辑缺少必要内容。"
+        case .searchTaskDecompositionFailed: "搜索项拆解失败。"
+        case .searchExecutionFailed: "搜索失败。"
+        case .guideSummaryFailed: "攻略生成失败。"
+        case .albumGenerationFailed: "专辑生成失败。"
         }
     }
 }
@@ -666,6 +702,18 @@ public enum PlanningAgentLoopStage: String, Codable, CaseIterable, Equatable, Se
             "整理攻略正文"
         case .albumGeneration:
             "生成专辑"
+        }
+    }
+
+    /// ADR-0006 — the bubble status-line phrase shown while a stage is active.
+    /// Distinct from `statusText` (a short internal label): these are the exact
+    /// user-facing strings 正在规划搜索项 / 正在搜索 / 规划中 / 生成专辑中.
+    public var statusLineText: String {
+        switch self {
+        case .searchDecomposition: "正在规划搜索项"
+        case .searchExecution: "正在搜索"
+        case .guideSummary: "规划中"
+        case .albumGeneration: "生成专辑中"
         }
     }
 }
@@ -691,6 +739,45 @@ public struct SearchSkillRequest: Codable, Equatable, Sendable {
         self.destination = destination
         self.category = category
         self.limit = limit
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case query
+        case destination
+        case category
+        case limit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        query = try container.decode(String.self, forKey: .query)
+
+        let decodedDestination = try container.decodeIfPresent(String.self, forKey: .destination)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        destination = if let decodedDestination, !decodedDestination.isEmpty {
+            decodedDestination
+        } else {
+            nil
+        }
+
+        let decodedCategory = try container.decodeIfPresent(String.self, forKey: .category)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        category = if let decodedCategory, !decodedCategory.isEmpty {
+            decodedCategory
+        } else {
+            "guide"
+        }
+
+        let decodedLimit = try container.decodeIfPresent(Int.self, forKey: .limit) ?? 5
+        limit = decodedLimit > 0 ? decodedLimit : 5
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(query, forKey: .query)
+        try container.encodeIfPresent(destination, forKey: .destination)
+        try container.encode(category, forKey: .category)
+        try container.encode(limit, forKey: .limit)
     }
 }
 
@@ -849,6 +936,23 @@ public struct StaticSearchSkillProxyClient: SearchSkillProxyClient {
     }
 }
 
+private final class PlanningStreamTextBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = ""
+
+    func append(_ text: String) {
+        lock.lock()
+        storage += text
+        lock.unlock()
+    }
+
+    var text: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
 /// #110 — fast-mode tracer bullet for the Swift-owned planning Agent Loop. Later
 /// slices replace the fake search/model internals behind this stable loop shape.
 public struct FastPlanningAgentLoop: Sendable {
@@ -867,25 +971,50 @@ public struct FastPlanningAgentLoop: Sendable {
         request: PlanningRequest,
         engine: any LLMEngine,
         onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)? = nil,
-        onGuideSummary: (@Sendable (String) -> Void)? = nil
+        onGuideSummary: (@Sendable (String) -> Void)? = nil,
+        onStage: (@Sendable (PlanningAgentLoopStage) -> Void)? = nil,
+        onThinkingToken: (@Sendable (PlanningAgentLoopStage, String) -> Void)? = nil
     ) async -> PlanningOutcome {
-        let decomposition = await enter(.searchDecomposition, onProgress: onProgress)
+        let decomposition = await enter(.searchDecomposition, onProgress: onProgress, onStage: onStage)
         if let failure = failureIfRequested(.searchDecomposition, text: decomposition) { return failure }
 
+        // #124 — stream stage-1 (search-task) output token-by-token into the
+        // folded detail, so the user sees progress arrive instead of a frozen
+        // status line. Engines that ignore onToken fall back to the dump below.
+        let searchTaskOnToken: (@Sendable (String) -> Void)?
+        let streamedSearchTaskText = PlanningStreamTextBuffer()
+        if let onThinkingToken {
+            searchTaskOnToken = { chunk in
+                streamedSearchTaskText.append(chunk)
+                onThinkingToken(.searchDecomposition, chunk)
+            }
+        } else {
+            searchTaskOnToken = nil
+        }
         let taskResponse = await engine.generate(
-            Prompt(system: Self.searchTaskPrompt(for: request), estimatedTokens: 96),
-            mode: .thinking,
-            tools: []
+            Prompt(system: Self.searchTaskPrompt(for: request), estimatedTokens: 96, maxOutputTokens: PlanningTokenBudget.fastSearchTaskOutputLimit),
+            mode: .nonThinking,
+            tools: [],
+            onToken: searchTaskOnToken
         )
-        guard let searchTasks = Self.searchTasks(from: taskResponse.text), !searchTasks.isEmpty else {
+        if searchTaskOnToken == nil {
+            let rawSearchTaskThinking = taskResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawSearchTaskThinking.isEmpty {
+                onProgress?(PlanningAgentLoopProgress(stage: .searchDecomposition, text: "\(rawSearchTaskThinking)\n"))
+            }
+        }
+        let rawSearchTaskText = taskResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let streamedSearchTaskRawText = streamedSearchTaskText.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let searchTasks = Self.searchTasks(from: rawSearchTaskText) ?? Self.searchTasks(from: streamedSearchTaskRawText),
+              !searchTasks.isEmpty else {
             return .parseFailure(
-                rawResearch: taskResponse.text,
-                reason: .noAlbumFence,
+                rawResearch: rawSearchTaskText.isEmpty ? streamedSearchTaskRawText : rawSearchTaskText,
+                reason: .searchTaskDecompositionFailed,
                 taskResponse.metrics
             )
         }
 
-        let execution = await enter(.searchExecution, onProgress: onProgress)
+        let execution = await enter(.searchExecution, onProgress: onProgress, onStage: onStage)
         if let failure = failureIfRequested(.searchExecution, text: execution) { return failure }
         var searchResultSets: [SearchResultSet] = []
         do {
@@ -897,22 +1026,35 @@ public struct FastPlanningAgentLoop: Sendable {
         } catch {
             return .parseFailure(
                 rawResearch: "执行搜索失败：\(error)",
-                reason: .noAlbumFence,
+                reason: .searchExecutionFailed,
                 nil
             )
         }
 
-        let guide = await enter(.guideSummary, onProgress: onProgress)
+        let guide = await enter(.guideSummary, onProgress: onProgress, onStage: onStage)
         if let failure = failureIfRequested(.guideSummary, text: guide) { return failure }
         let guideResponse = await engine.generate(
-            Prompt(system: Self.guideSummaryPrompt(for: request, searchResultSets: searchResultSets), estimatedTokens: 512),
-            mode: .thinking,
+            Prompt(system: Self.guideSummaryPrompt(for: request, searchResultSets: searchResultSets), estimatedTokens: 512, maxOutputTokens: PlanningTokenBudget.fastGuideOutputLimit),
+            mode: .nonThinking,
             tools: [],
             onToken: onGuideSummary
         )
 
-        let album = await enter(.albumGeneration, onProgress: onProgress)
+        let album = await enter(.albumGeneration, onProgress: onProgress, onStage: onStage)
         if let failure = failureIfRequested(.albumGeneration, text: album) { return failure }
+        // #151/#153 — stream the album-generation output into the folded thinking
+        // too, so truncation is observable in the UI (the draft itself is still
+        // hidden from the body once parsed).
+        let albumOnToken: (@Sendable (String) -> Void)?
+        let streamedAlbumText = PlanningStreamTextBuffer()
+        if let onThinkingToken {
+            albumOnToken = { chunk in
+                streamedAlbumText.append(chunk)
+                onThinkingToken(.albumGeneration, chunk)
+            }
+        } else {
+            albumOnToken = nil
+        }
         let albumResponse = await engine.generate(
             Prompt(
                 system: Self.albumGenerationPrompt(
@@ -921,13 +1063,26 @@ public struct FastPlanningAgentLoop: Sendable {
                     searchResultSets: searchResultSets
                 ),
                 estimatedTokens: 768,
-                maxOutputTokens: PlanningTokenBudget.deepOutputLimit
+                maxOutputTokens: PlanningTokenBudget.fastAlbumDraftOutputLimit(dayCount: request.tripDayCount)
             ),
-            mode: .thinking,
-            tools: []
+            mode: .nonThinking,
+            tools: [ToolSpec(name: TravelAlbumToolDispatcher.toolName)],
+            onToken: albumOnToken
         )
 
-        switch DeepResearchPlanner.outcome(from: albumResponse.text, request: request) {
+        let rawAlbumText = albumResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let streamedAlbumRawText = streamedAlbumText.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumText = rawAlbumText.isEmpty ? streamedAlbumRawText : rawAlbumText
+
+        if let album = TravelAlbumToolDispatcher.album(from: albumResponse, streamedText: streamedAlbumRawText, request: request) {
+            return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
+        }
+
+        if let album = TravelAlbumBuilder.album(from: albumText, request: request) {
+            return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
+        }
+
+        switch DeepResearchPlanner.outcome(from: albumText, request: request) {
         case .success(let output, _):
             return .success(output, albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
         case .parseFailure(_, let reason, _):
@@ -941,10 +1096,14 @@ public struct FastPlanningAgentLoop: Sendable {
 
     private func enter(
         _ stage: PlanningAgentLoopStage,
-        onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)?
+        onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)?,
+        onStage: (@Sendable (PlanningAgentLoopStage) -> Void)?
     ) async -> String {
-        let text = "正在\(stage.statusText)…"
-        onProgress?(PlanningAgentLoopProgress(stage: stage, text: text))
+        // ADR-0006 — the stage status line is driven by onStage (a clean phrase),
+        // separate from folded model reasoning. onProgress keeps carrying textual
+        // detail (model reasoning, per-task search lines).
+        onStage?(stage)
+        let text = "\(stage.statusLineText)…"
         return text
     }
 
@@ -952,9 +1111,18 @@ public struct FastPlanningAgentLoop: Sendable {
         guard failingStage == stage else { return nil }
         return .parseFailure(
             rawResearch: "\(text)\n\(stage.statusText)失败，请重试。",
-            reason: .noAlbumFence,
+            reason: Self.failureReason(for: stage),
             nil
         )
+    }
+
+    private static func failureReason(for stage: PlanningAgentLoopStage) -> PlanningParseFailureReason {
+        switch stage {
+        case .searchDecomposition: .searchTaskDecompositionFailed
+        case .searchExecution: .searchExecutionFailed
+        case .guideSummary: .guideSummaryFailed
+        case .albumGeneration: .albumGenerationFailed
+        }
     }
 
     private static func searchTaskPrompt(for request: PlanningRequest) -> String {
@@ -966,7 +1134,9 @@ public struct FastPlanningAgentLoop: Sendable {
         天数：\(request.tripDayCount)
         主题：\(themes)
         偏好：\(request.freeText)
-        请只输出 JSON：{"searchTasks":[{"query":"...","destination":"...","category":"poi","limit":3}]}
+        不要输出思考过程，直接输出一个完整、真实 JSON 对象：{"searchTasks":[{"query":"...","destination":"...","category":"poi","limit":3}]}。
+        不要把 JSON 包成字符串，不要转义双引号；禁止输出 {\"searchTasks\":...} 这种转义 JSON。
+        Swift 会读取这个 JSON 并调用 flypig 搜索 skill；你不要编造 API key、endpoint 或直接工具调用。
         """
     }
 
@@ -1015,20 +1185,17 @@ public struct FastPlanningAgentLoop: Sendable {
     ) -> String {
         let destination = request.destinations.joined(separator: "、")
         let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
-        let searchJSON: String
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(searchResultSets),
-           let json = String(data: data, encoding: .utf8) {
-            searchJSON = json
-        } else {
-            searchJSON = "[]"
-        }
+        // #149/#151/#153 — keep the album prompt short: only a trimmed candidate
+        // list (title/snippet, capped at 6) so prefill stays small and the model
+        // only has to emit a compact AlbumDraft.
+        let candidates = searchResultSets.flatMap(\.results).prefix(6).map { result in
+            "- \(result.title)：\(result.snippet)"
+        }.joined(separator: "\n")
 
         return """
-        快速模式结构化旅行专辑生成 Skill。
-        你在端侧运行，只能根据本次 PlanningRequest、攻略正文摘要和候选搜索资料生成完整 TravelPlanAlbum JSON。
-        不要输出解释、不要输出 Markdown 正文，最终只输出专辑 JSON 围栏。
+        快速模式结构化旅行专辑草稿生成 Skill。
+        你在端侧运行，只能根据本次 PlanningRequest、攻略正文摘要和候选搜索资料生成 compact AlbumDraft。
+        不要输出解释、不要输出 Markdown 正文。最终必须调用宿主工具 buildTravelAlbum；Swift 会执行工具，把 AlbumDraft 构建为正式旅行专辑并保存。
 
         PlanningRequest：
         - 出发地：\(request.origin)
@@ -1042,20 +1209,36 @@ public struct FastPlanningAgentLoop: Sendable {
         攻略正文摘要：
         \(guideSummary)
 
-        候选搜索资料：
-        \(searchJSON)
+        候选搜索资料（仅 id/标题/摘要）：
+        \(candidates.isEmpty ? "（无）" : candidates)
 
-        \(DeepResearchPlanner.albumOutputInstruction)
+        可用宿主工具：
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=draft>
+        {"title":"...","subtitle":"...","days":[{"city":"...","theme":"...","stops":[{"name":"...","kind":"景点","timeHint":"09:00","durationHint":"90m"}]}]}
+        </parameter>
+        </function>
+        </tool_call>
+
+        最后只输出一次 buildTravelAlbum 工具调用，不要直接输出 JSON 围栏。draft 参数必须是 AlbumDraft 对象本身，不要再包一层 "AlbumDraft" 键。只输出字段：title、subtitle、days[{city,theme,stops[{name,kind,timeHint,durationHint}]}]。days 数量必须等于天数，每一天至少 1 个真实 stop，所有必要字段必须是非空真实内容，禁止输出 null、空字符串、空数组或占位符。每天最多 4 个 stops，不要输出 keySuggestions，不要输出 meta/bestTime/isWatched/isVerified/dateStart/destination 等正式专辑字段。内容必须来自本次研究结果，不要套用固定模板。
         """
     }
 
     private static func searchTasks(from text: String) -> [SearchSkillRequest]? {
-        let candidate = firstJSONFence(in: text) ?? text
-        guard let data = candidate.data(using: .utf8),
-              let envelope = try? JSONDecoder().decode(SearchTaskEnvelope.self, from: data) else {
-            return nil
+        let decoder = JSONDecoder()
+        for candidate in searchTaskJSONCandidates(in: text) {
+            for payload in searchTaskJSONPayloads(from: candidate) {
+                guard let data = payload.data(using: .utf8) else { continue }
+                if let envelope = try? decoder.decode(SearchTaskEnvelope.self, from: data) {
+                    return envelope.searchTasks
+                }
+                if let tasks = try? decoder.decode([SearchSkillRequest].self, from: data) {
+                    return tasks
+                }
+            }
         }
-        return envelope.searchTasks
+        return nil
     }
 
     private static func firstJSONFence(in text: String) -> String? {
@@ -1064,6 +1247,127 @@ public struct FastPlanningAgentLoop: Sendable {
         guard let end = text[bodyStart...].range(of: "```") else { return nil }
         return String(text[bodyStart..<end.lowerBound])
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func searchTaskJSONCandidates(in text: String) -> [String] {
+        var candidates: [String] = []
+        if let fence = firstJSONFence(in: text) {
+            candidates.append(fence)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            candidates.append(trimmed)
+        }
+        candidates.append(contentsOf: balancedJSONObjectCandidates(in: text))
+        candidates.append(contentsOf: balancedJSONArrayCandidates(in: text))
+        let unescapedText = unescapeSearchTaskJSONQuotes(in: text)
+        if unescapedText != text {
+            let trimmedUnescaped = unescapedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedUnescaped.isEmpty {
+                candidates.append(trimmedUnescaped)
+            }
+            candidates.append(contentsOf: balancedJSONObjectCandidates(in: unescapedText))
+            candidates.append(contentsOf: balancedJSONArrayCandidates(in: unescapedText))
+        }
+
+        var seen: Set<String> = []
+        return candidates.filter { candidate in
+            guard candidate.contains("query"), !seen.contains(candidate) else { return false }
+            seen.insert(candidate)
+            return true
+        }
+    }
+
+    private static func searchTaskJSONPayloads(from candidate: String) -> [String] {
+        var payloads = [candidate]
+        if let data = candidate.data(using: .utf8),
+           let stringified = try? JSONDecoder().decode(String.self, from: data) {
+            payloads.append(stringified)
+        }
+        let unescaped = unescapeSearchTaskJSONQuotes(in: candidate)
+        if unescaped != candidate {
+            payloads.append(unescaped)
+        }
+
+        var seen: Set<String> = []
+        return payloads.filter { payload in
+            guard !seen.contains(payload) else { return false }
+            seen.insert(payload)
+            return true
+        }
+    }
+
+    private static func unescapeSearchTaskJSONQuotes(in text: String) -> String {
+        text.replacingOccurrences(of: #"\""#, with: #"""#)
+    }
+
+    private static func balancedJSONObjectCandidates(in text: String) -> [String] {
+        var results: [String] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "{", let candidate = balancedJSONObjectCandidate(in: text, startingAt: index) {
+                results.append(candidate)
+            }
+            text.formIndex(after: &index)
+        }
+        return results
+    }
+
+    private static func balancedJSONObjectCandidate(in text: String, startingAt start: String.Index) -> String? {
+        balancedJSONCandidate(in: text, startingAt: start, opening: "{", closing: "}")
+    }
+
+    private static func balancedJSONArrayCandidates(in text: String) -> [String] {
+        var results: [String] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "[", let candidate = balancedJSONArrayCandidate(in: text, startingAt: index) {
+                results.append(candidate)
+            }
+            text.formIndex(after: &index)
+        }
+        return results
+    }
+
+    private static func balancedJSONArrayCandidate(in text: String, startingAt start: String.Index) -> String? {
+        balancedJSONCandidate(in: text, startingAt: start, opening: "[", closing: "]")
+    }
+
+    private static func balancedJSONCandidate(
+        in text: String,
+        startingAt start: String.Index,
+        opening: Character,
+        closing: Character
+    ) -> String? {
+        var depth = 0
+        var isInsideString = false
+        var isEscaping = false
+        var index = start
+
+        while index < text.endIndex {
+            let character = text[index]
+            if isInsideString {
+                if isEscaping {
+                    isEscaping = false
+                } else if character == "\\" {
+                    isEscaping = true
+                } else if character == "\"" {
+                    isInsideString = false
+                }
+            } else if character == "\"" {
+                isInsideString = true
+            } else if character == opening {
+                depth += 1
+            } else if character == closing, depth > 0 {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[start...index])
+                }
+            }
+            text.formIndex(after: &index)
+        }
+
+        return nil
     }
 }
 
@@ -1151,15 +1455,20 @@ public struct DeepResearchPlanner: Sendable {
     /// `json` block. The field names match `TravelPlanAlbum`. Missing optional
     /// fields are filled by explainable degradation in `outcome(from:)`; the model
     /// only needs to provide the days/stops it can.
+    /// #149 — slimmed album output contract: only the structurally-required
+    /// fields are named. `keySuggestions` and stop optional fields (meta/bestTime/
+    /// isWatched/isVerified) are NOT required (missing ones degrade explainably);
+    /// each day is capped to a few stops so the JSON stays compact and isn't
+    /// truncated by the output ceiling.
     static let albumOutputInstruction = """
-    最后请用一段 ```json``` 围栏输出结构化旅行专辑（album），字段：title、destinations、dayCount、cover{title,subtitle,themeColorToken}、keySuggestions、trip{title,subtitle,todayIndex,albumThemeColorToken,days[{id,city,theme,tone,stops[{id,time,kind,name,duration,tone,meta,isWatched,isVerified}]}]}。专辑内容必须来自本次研究结果，不要套用固定模板。
+    最后请用一段 ```json``` 围栏输出结构化旅行专辑（album）。只输出必要字段：title、destinations、dayCount、cover{title,subtitle,themeColorToken}、trip{title,subtitle,todayIndex,albumThemeColorToken,days[{id,city,theme,tone,stops[{id,time,kind,name,duration,tone}]}]}。所有必要字段必须是非空真实内容，禁止输出 null、空字符串或占位符。每天最多 4 个 stops，不要输出 keySuggestions，不要输出 meta/bestTime/isWatched/isVerified 等可选字段。专辑内容必须来自本次研究结果，不要套用固定模板。
     """
 
     /// Classifies the model's research text into a success (model-driven album)
     /// or an explicit parse failure. Never returns a fixed-template fallback (#101).
     static func outcome(from research: String, request: PlanningRequest) -> PlanningOutcome {
         let album = AssistantReplyParser.parse(research).album
-        if let album, !album.trip.days.isEmpty, !album.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let album, album.hasRequiredPlanningContent {
             return .success(album.planningOutput(request: request), nil)
         }
         if album != nil {
@@ -1170,12 +1479,29 @@ public struct DeepResearchPlanner: Sendable {
         // A closed fence leaves at least three "```"-delimited segments.
         let hasClosedFence = research.components(separatedBy: "```").count >= 3
         if hasMarker, hasClosedFence {
+            if let payload = jsonFencePayload(in: research), isCompleteJSON(payload) {
+                return .parseFailure(rawResearch: research, reason: .incompleteAlbum, nil)
+            }
             return .parseFailure(rawResearch: research, reason: .truncatedJSON, nil)
         }
         if hasMarker {
             return .parseFailure(rawResearch: research, reason: .incompleteFence, nil)
         }
         return .parseFailure(rawResearch: research, reason: .noAlbumFence, nil)
+    }
+
+    private static func jsonFencePayload(in text: String) -> String? {
+        let marker = "```json"
+        guard let fenceStart = text.range(of: marker) ?? text.range(of: "```JSON") else { return nil }
+        guard let contentStart = text[fenceStart.upperBound...].firstIndex(of: "\n") else { return nil }
+        let jsonStart = text.index(after: contentStart)
+        guard let fenceEnd = text[jsonStart...].range(of: "\n```") else { return nil }
+        return String(text[jsonStart..<fenceEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isCompleteJSON(_ payload: String) -> Bool {
+        guard let data = payload.data(using: .utf8) else { return false }
+        return (try? JSONSerialization.jsonObject(with: data)) != nil
     }
 }
 

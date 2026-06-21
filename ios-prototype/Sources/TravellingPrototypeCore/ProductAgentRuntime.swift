@@ -155,6 +155,33 @@ public extension LLMEngine {
     }
 }
 
+/// #150 — wraps an `LLMEngine` and invokes `reset` before and after every
+/// `generate` call. The Agent Loop's nodes are independent prompts, so resetting
+/// the runtime's KV cache / conversation state around each one prevents memory
+/// accumulation across the heavy nodes. The reset seam lives here (testable);
+/// the app layer plugs in the real MNN `resetSession`.
+public struct ResettingLLMEngine: LLMEngine {
+    private let base: any LLMEngine
+    private let reset: @Sendable () -> Void
+
+    public init(wrapping base: any LLMEngine, reset: @escaping @Sendable () -> Void) {
+        self.base = base
+        self.reset = reset
+    }
+
+    public func generate(
+        _ prompt: Prompt,
+        mode: ThinkMode,
+        tools: [ToolSpec],
+        onToken: (@Sendable (String) -> Void)?
+    ) async -> LLMResponse {
+        reset()
+        let response = await base.generate(prompt, mode: mode, tools: tools, onToken: onToken)
+        reset()
+        return response
+    }
+}
+
 /// Maps a skill to the Qwen think mode it should run in (深研→thinking, 快速→non-thinking).
 public enum ModeSelector {
     public static func mode(for skill: Skill) -> ThinkMode {
@@ -487,6 +514,51 @@ public struct TravelPlanAlbum: Codable, Equatable, Sendable {
         self.trip = trip
     }
 
+    // #149 — keySuggestions is optional on the wire: the slimmed album contract
+    // no longer requires it, so decode tolerates its absence (defaults to empty).
+    private enum CodingKeys: String, CodingKey {
+        case title, destinations, dayCount, cover, keySuggestions, trip
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            title: try c.decode(String.self, forKey: .title),
+            destinations: try c.decode([String].self, forKey: .destinations),
+            dayCount: try c.decode(Int.self, forKey: .dayCount),
+            cover: try c.decode(Cover.self, forKey: .cover),
+            keySuggestions: try c.decodeIfPresent([String].self, forKey: .keySuggestions) ?? [],
+            trip: try c.decode(TripNowTrip.self, forKey: .trip)
+        )
+    }
+
+    public var hasRequiredPlanningContent: Bool {
+        func isPresent(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        guard isPresent(title),
+              destinations.contains(where: isPresent),
+              dayCount > 0,
+              isPresent(cover.title),
+              isPresent(cover.subtitle),
+              isPresent(trip.title),
+              isPresent(trip.subtitle),
+              !trip.days.isEmpty else {
+            return false
+        }
+
+        return trip.days.allSatisfy { day in
+            isPresent(day.city) &&
+            isPresent(day.theme) &&
+            !day.stops.isEmpty &&
+            day.stops.allSatisfy { stop in
+                isPresent(stop.id) &&
+                isPresent(stop.name)
+            }
+        }
+    }
+
     public init(output: ProductV1PlanningOutput) {
         let destinations = output.trip.destinations
         self.init(
@@ -583,6 +655,363 @@ public struct TravelPlanAlbum: Codable, Equatable, Sendable {
             return value * 60
         }
         return value
+    }
+}
+
+public struct AlbumDraft: Codable, Equatable, Sendable {
+    public struct Day: Codable, Equatable, Sendable {
+        public let city: String
+        public let theme: String
+        public let stops: [Stop]
+
+        public init(city: String, theme: String, stops: [Stop]) {
+            self.city = city
+            self.theme = theme
+            self.stops = stops
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case city
+            case destination
+            case theme
+            case stops
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                city: try c.decodeIfPresent(String.self, forKey: .city)
+                    ?? c.decode(String.self, forKey: .destination),
+                theme: try c.decode(String.self, forKey: .theme),
+                stops: try c.decode([Stop].self, forKey: .stops)
+            )
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(city, forKey: .city)
+            try c.encode(theme, forKey: .theme)
+            try c.encode(stops, forKey: .stops)
+        }
+    }
+
+    public struct Stop: Codable, Equatable, Sendable {
+        public let name: String
+        public let kind: StopKind
+        public let timeHint: String?
+        public let durationHint: String?
+
+        public init(name: String, kind: StopKind, timeHint: String? = nil, durationHint: String? = nil) {
+            self.name = name
+            self.kind = kind
+            self.timeHint = timeHint
+            self.durationHint = durationHint
+        }
+    }
+
+    public let title: String
+    public let subtitle: String?
+    public let destinations: [String]?
+    public let days: [Day]
+
+    public init(title: String, subtitle: String? = nil, destinations: [String]? = nil, days: [Day]) {
+        self.title = title
+        self.subtitle = subtitle
+        self.destinations = destinations
+        self.days = days
+    }
+}
+
+public enum TravelAlbumBuilder {
+    public static func album(from response: String, request: PlanningRequest) -> TravelPlanAlbum? {
+        for payload in jsonPayloads(in: response) {
+            guard let data = payload.data(using: .utf8) else { continue }
+            if let draft = decodeAlbumDraft(from: data),
+               let album = build(draft: draft, request: request) {
+                return album
+            }
+            if let album = try? JSONDecoder().decode(TravelPlanAlbum.self, from: data),
+               album.hasRequiredPlanningContent {
+                return album
+            }
+        }
+        return nil
+    }
+
+    public static func build(draft: AlbumDraft, request: PlanningRequest) -> TravelPlanAlbum? {
+        func present(_ value: String?) -> String? {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed?.isEmpty == false ? trimmed : nil
+        }
+
+        guard let title = present(draft.title), !draft.days.isEmpty else { return nil }
+        let destinations = (draft.destinations ?? request.destinations)
+            .compactMap(present)
+        guard !destinations.isEmpty else { return nil }
+
+        let dayModels = draft.days.prefix(max(1, request.tripDayCount)).enumerated().compactMap { dayOffset, day -> TripNowDay? in
+            guard let city = present(day.city),
+                  let theme = present(day.theme),
+                  !day.stops.isEmpty else {
+                return nil
+            }
+
+            let stops = day.stops.prefix(4).enumerated().compactMap { stopOffset, stop -> TripNowStop? in
+                guard let name = present(stop.name) else { return nil }
+                let time = validClockTime(present(stop.timeHint)) ?? defaultTime(for: stopOffset)
+                let duration = present(stop.durationHint) ?? "60m"
+                return TripNowStop(
+                    id: stableID(city: city, name: name),
+                    time: time,
+                    kind: stop.kind,
+                    name: name,
+                    duration: duration,
+                    tone: tone(for: dayOffset),
+                    meta: "来自结构化专辑草稿"
+                )
+            }
+            guard !stops.isEmpty else { return nil }
+            return TripNowDay(
+                id: dayOffset,
+                city: city,
+                theme: theme,
+                tone: tone(for: dayOffset),
+                stops: stops
+            )
+        }
+        guard dayModels.count == min(draft.days.count, max(1, request.tripDayCount)) else { return nil }
+
+        let subtitle = present(draft.subtitle) ?? "\(destinations.joined(separator: "・")) \(dayModels.count) 天"
+        let trip = TripNowTrip(
+            title: title,
+            subtitle: subtitle,
+            todayIndex: 0,
+            albumThemeColorToken: .kansaiEarlySummerCover,
+            days: dayModels
+        )
+        let album = TravelPlanAlbum(
+            title: title,
+            destinations: destinations,
+            dayCount: dayModels.count,
+            cover: TravelPlanAlbum.Cover(
+                title: title,
+                subtitle: subtitle,
+                themeColorToken: .kansaiEarlySummerCover
+            ),
+            keySuggestions: dayModels.flatMap(\.stops).map(\.name),
+            trip: trip
+        )
+        return album.hasRequiredPlanningContent ? album : nil
+    }
+
+    private struct AlbumDraftEnvelope: Decodable {
+        let draft: AlbumDraft?
+
+        private enum CodingKeys: String, CodingKey {
+            case albumDraft = "AlbumDraft"
+            case lowerAlbumDraft = "albumDraft"
+            case arguments
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let draft = try c.decodeIfPresent(AlbumDraft.self, forKey: .albumDraft) {
+                self.draft = draft
+                return
+            }
+            if let draft = try c.decodeIfPresent(AlbumDraft.self, forKey: .lowerAlbumDraft) {
+                self.draft = draft
+                return
+            }
+            if let draft = try? c.decode(AlbumDraft.self, forKey: .arguments) {
+                self.draft = draft
+                return
+            }
+            if let rawArguments = try? c.decode(String.self, forKey: .arguments),
+               let data = rawArguments.data(using: .utf8),
+               let draft = try? JSONDecoder().decode(AlbumDraft.self, from: data) {
+                self.draft = draft
+                return
+            }
+            self.draft = nil
+        }
+    }
+
+    private static func decodeAlbumDraft(from data: Data) -> AlbumDraft? {
+        if let draft = try? JSONDecoder().decode(AlbumDraft.self, from: data) {
+            return draft
+        }
+        if let envelope = try? JSONDecoder().decode(AlbumDraftEnvelope.self, from: data) {
+            return envelope.draft
+        }
+        return nil
+    }
+
+    private static func jsonPayloads(in text: String) -> [String] {
+        var payloads: [String] = []
+        if let fenced = firstJSONFence(in: text) {
+            payloads.append(fenced)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            payloads.append(trimmed)
+        }
+        payloads.append(contentsOf: balancedJSONObjectCandidates(in: text))
+
+        var seen: Set<String> = []
+        return payloads.filter { payload in
+            guard !seen.contains(payload) else { return false }
+            seen.insert(payload)
+            return true
+        }
+    }
+
+    private static func firstJSONFence(in text: String) -> String? {
+        guard let fenceStart = text.range(of: "```json") ?? text.range(of: "```JSON") else { return nil }
+        guard let contentStart = text[fenceStart.upperBound...].firstIndex(of: "\n") else { return nil }
+        let jsonStart = text.index(after: contentStart)
+        guard let fenceEnd = text[jsonStart...].range(of: "\n```") else { return nil }
+        return String(text[jsonStart..<fenceEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func balancedJSONObjectCandidates(in text: String) -> [String] {
+        var results: [String] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "{", let candidate = balancedJSONObjectCandidate(in: text, startingAt: index) {
+                results.append(candidate)
+            }
+            text.formIndex(after: &index)
+        }
+        return results
+    }
+
+    private static func balancedJSONObjectCandidate(in text: String, startingAt start: String.Index) -> String? {
+        var depth = 0
+        var isInsideString = false
+        var isEscaping = false
+        var index = start
+
+        while index < text.endIndex {
+            let character = text[index]
+            if isInsideString {
+                if isEscaping {
+                    isEscaping = false
+                } else if character == "\\" {
+                    isEscaping = true
+                } else if character == "\"" {
+                    isInsideString = false
+                }
+            } else if character == "\"" {
+                isInsideString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}", depth > 0 {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[start...index])
+                }
+            }
+            text.formIndex(after: &index)
+        }
+
+        return nil
+    }
+
+    private static func defaultTime(for stopOffset: Int) -> String {
+        ["09:00", "11:00", "14:00", "16:30"][min(stopOffset, 3)]
+    }
+
+    private static func validClockTime(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let pattern = #"^([01]?[0-9]|2[0-3]):[0-5][0-9]$"#
+        return value.range(of: pattern, options: .regularExpression) == nil ? nil : value
+    }
+
+    private static func tone(for offset: Int) -> StopTone {
+        [.terra, .sand, .sage, .sky][offset % 4]
+    }
+
+    private static func stableID(city: String, name: String) -> String {
+        "\(slug(city))-\(slug(name))"
+    }
+
+    private static func slug(_ value: String) -> String {
+        let known: [String: String] = [
+            "杭州": "hangzhou",
+            "西湖": "xihu",
+            "灵隐寺": "lingyin",
+            "广州": "guangzhou",
+            "上海": "shanghai",
+            "北京": "beijing",
+            "大阪": "osaka",
+            "京都": "kyoto",
+            "奈良": "nara"
+        ]
+        if let mapped = known[value] {
+            return mapped
+        }
+        let latin = value.applyingTransform(.toLatin, reverse: false)?
+            .applyingTransform(.stripDiacritics, reverse: false) ?? value
+        let allowed = CharacterSet.alphanumerics
+        let parts = latin
+            .lowercased()
+            .unicodeScalars
+            .map { allowed.contains($0) ? Character($0) : "-" }
+        let collapsed = String(parts)
+            .split(separator: "-")
+            .joined(separator: "-")
+        return collapsed.isEmpty ? "stop" : collapsed
+    }
+}
+
+public enum TravelAlbumToolDispatcher {
+    public static let toolName = "buildTravelAlbum"
+
+    public static func album(
+        from response: LLMResponse,
+        streamedText: String,
+        request: PlanningRequest
+    ) -> TravelPlanAlbum? {
+        for text in [response.text, streamedText] where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for call in HermesToolCallParser.parse(text) where call.name == toolName {
+                if let album = album(from: call, request: request) {
+                    return album
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func album(from call: ParsedToolCall, request: PlanningRequest) -> TravelPlanAlbum? {
+        let argumentKeys = ["draft", "albumDraft", "AlbumDraft", "arguments"]
+        for key in argumentKeys {
+            guard let rawValue = call.arguments[key] else { continue }
+            for payload in payloads(from: rawValue) {
+                if let album = TravelAlbumBuilder.album(from: payload, request: request) {
+                    return album
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func payloads(from rawValue: String) -> [String] {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        var payloads = [trimmed]
+        if let data = trimmed.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(String.self, from: data) {
+            payloads.append(decoded.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        var seen: Set<String> = []
+        return payloads.filter { payload in
+            guard !payload.isEmpty, !seen.contains(payload) else { return false }
+            seen.insert(payload)
+            return true
+        }
     }
 }
 
@@ -751,6 +1180,19 @@ public final class ConversationSession {
         public var generationError: String?
         /// #104 — engine PP/TG throughput for this turn, shown under developer mode.
         public var metrics: LLMResponseMetrics?
+        /// ADR-0006 — the stage status line for fast planning (正在规划搜索项 →
+        /// 正在搜索 → 规划中 → 生成专辑中). Nil outside an active/finished plan.
+        public var statusText: String?
+        /// #136 — the folded-thinking disclosure title. Unified to「思考过程」
+        /// across fast-planning stages and deep mode.
+        public var thinkingDisclosureTitle: String
+
+        /// #135 — true while the album-generation stage is in flight: the status
+        /// line reads「生成专辑中」and no album / error has landed yet. Drives the
+        /// non-clickable, fading-in placeholder album card in the UI.
+        public var isAlbumGenerating: Bool {
+            statusText == "生成专辑中" && album == nil && generationError == nil
+        }
 
         public init(
             id: Int,
@@ -761,7 +1203,9 @@ public final class ConversationSession {
             firstTokenLatencyMilliseconds: Int? = nil,
             album: TravelPlanAlbum? = nil,
             generationError: String? = nil,
-            metrics: LLMResponseMetrics? = nil
+            metrics: LLMResponseMetrics? = nil,
+            statusText: String? = nil,
+            thinkingDisclosureTitle: String = "思考过程"
         ) {
             self.id = id
             self.role = role
@@ -772,12 +1216,15 @@ public final class ConversationSession {
             self.album = album
             self.generationError = generationError
             self.metrics = metrics
+            self.statusText = statusText
+            self.thinkingDisclosureTitle = thinkingDisclosureTitle
         }
     }
 
     private enum PlanningStreamEvent: Sendable {
-        case thinking(String)
+        case thinking(PlanningAgentLoopStage?, String)
         case visibleText(String)
+        case status(PlanningAgentLoopStage)
     }
 
     public let id: UUID
@@ -922,15 +1369,17 @@ public final class ConversationSession {
                 output = await fastPlanningLoop.run(
                     request: request,
                     engine: engine,
-                    onProgress: { continuation.yield(.thinking("\($0.text)\n")) },
-                    onGuideSummary: { continuation.yield(.visibleText($0)) }
+                    onProgress: { continuation.yield(.thinking($0.stage, "\($0.text)\n")) },
+                    onGuideSummary: { continuation.yield(.visibleText($0)) },
+                    onStage: { continuation.yield(.status($0)) },
+                    onThinkingToken: { stage, chunk in continuation.yield(.thinking(stage, chunk)) }
                 )
             case .deep:
                 output = await DeepResearchPlanner().plan(
                     request: request,
                     engine: engine,
                     mode: mode,
-                    onToken: { continuation.yield(.thinking($0)) }
+                    onToken: { continuation.yield(.thinking(nil, $0)) }
                 )
             }
             continuation.finish()
@@ -944,7 +1393,7 @@ public final class ConversationSession {
         for await event in tokens {
             if isStopped(generationID) { break }
             switch event {
-            case .thinking(let chunk):
+            case .thinking(_, let chunk):
                 if !hasReceivedFirstToken {
                     hasReceivedFirstToken = true
                     messages[assistantIndex].firstTokenLatencyMilliseconds = max(
@@ -958,6 +1407,8 @@ public final class ConversationSession {
                 messages[assistantIndex].thinkingText += chunk
             case .visibleText(let chunk):
                 messages[assistantIndex].text += chunk
+            case .status(let stage):
+                messages[assistantIndex].statusText = stage.statusLineText
             }
         }
 
@@ -993,11 +1444,19 @@ public final class ConversationSession {
                 messages[assistantIndex].generationError = failureMessage
                 messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(advice)"
                 messages[assistantIndex].metrics = metrics
+                messages[assistantIndex].statusText = nil
                 noteActivity()
                 clearCompletedGeneration(generationID)
                 return
             }
-            let finalAdvice = "已生成旅行计划专辑。\n\n核心建议：\(advice)"
+            // ADR-0006 — fast-planning success body is the guide summary plus the
+            // album card, with no legacy "已生成旅行计划专辑。核心建议：" prefix. Deep
+            // mode keeps its existing success phrasing (it's a hidden surface).
+            let finalAdvice = if mode == .quick {
+                advice
+            } else {
+                "已生成旅行计划专辑。\n\n核心建议：\(advice)"
+            }
             let mergedReply: String
             if let fence = AssistantReplyParser.encodeAlbumFence(album) {
                 mergedReply = "\(finalAdvice)\n\n\(fence)"
@@ -1009,6 +1468,8 @@ public final class ConversationSession {
             messages[assistantIndex].album = parsed.album
             messages[assistantIndex].generationError = nil
             messages[assistantIndex].metrics = metrics
+            // #134 — terminate the in-progress status line on success.
+            messages[assistantIndex].statusText = "生成完毕"
         case .parseFailure(let rawResearch, let reason, let metrics):
             // #101: keep the model's text, surface an explicit retry state, and do
             // NOT persist a fixed-template album.
@@ -1025,8 +1486,14 @@ public final class ConversationSession {
             }
             messages[assistantIndex].album = nil
             messages[assistantIndex].generationError = failureMessage
-            messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(modelText)"
+            if reason == .searchTaskDecompositionFailed {
+                messages[assistantIndex].text = failureMessage
+            } else {
+                messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(modelText)"
+            }
             messages[assistantIndex].metrics = metrics
+            // #134 — hide the in-progress status line on failure.
+            messages[assistantIndex].statusText = nil
         }
         noteActivity()
         clearCompletedGeneration(generationID)
@@ -1065,6 +1532,8 @@ public final class ConversationSession {
         guard messages.indices.contains(index) else { return }
         messages[index].album = nil
         messages[index].generationError = "生成已终止。"
+        // #134 — hide the in-progress status line on stop.
+        messages[index].statusText = nil
     }
 
     private func finishStoppedGeneration(_ generationID: UUID, assistantIndex: Int) {

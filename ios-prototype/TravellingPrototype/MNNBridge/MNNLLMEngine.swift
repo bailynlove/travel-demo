@@ -32,29 +32,39 @@ actor MNNLLMEngine: LLMEngine {
         // lifts it ~10x). Fall back to the engine default when unset.
         let effectiveMaxNewTokens = prompt.maxOutputTokens ?? maxNewTokens
 
-        // #104 — measure prefill (prompt processing) and decode (token generation)
-        // throughput. Prefill ends at the first decoded token; decode runs until
-        // the bridge returns. Token counts are estimated (chars/4 ≈ tokens).
+        // #150 — clear the KV cache / conversation state before each independent
+        // node so memory doesn't accumulate across the Agent Loop's heavy nodes.
+        bridge.resetSession()
+
+        // #104/#124 — measure prefill (prompt processing) and decode (token
+        // generation) throughput. The bridge always streams decoded chunks to its
+        // streambuf, so we ALWAYS install an internal onToken (even when the caller
+        // passes nil) to capture `firstTokenAt` at the true first decoded token.
+        // Without this, a non-streaming caller (e.g. the album node) left
+        // `firstTokenAt` unset until generation finished, collapsing prefill+decode
+        // into "prefill" and reporting ~0 decode — the wrong PP/TG the user saw.
         let promptTokens = max(1, prompt.system.count / 4)
         let started = Date()
         var firstTokenAt: Date?
         var decodedTokens = 0
-        let measuredOnToken: ((String) -> Void)? = onToken.map { cb in
-            { chunk in
-                if firstTokenAt == nil { firstTokenAt = Date() }
-                decodedTokens += max(1, chunk.count / 4)
-                cb(chunk)
-            }
+        let callerOnToken = onToken
+        let measuredOnToken: (String) -> Void = { chunk in
+            if firstTokenAt == nil { firstTokenAt = Date() }
+            decodedTokens += max(1, chunk.count / 4)
+            callerOnToken?(chunk)
         }
         let text = bridge.response(
             for: prompt.system,
             thinking: thinking,
             maxNewTokens: effectiveMaxNewTokens,
-            onToken: measuredOnToken.map { cb in { chunk in cb(chunk) } }
+            onToken: measuredOnToken
         )
-        // Engines that don't stream still produced `text` tokens.
+        // If the model produced no streamed tokens (empty output), fall back to now.
         if firstTokenAt == nil { firstTokenAt = Date() }
-        decodedTokens = max(decodedTokens, max(1, text.count / 4))
+        if decodedTokens == 0 { decodedTokens = max(1, text.count / 4) }
+
+        // #150 — release the KV cache accumulated during this turn.
+        bridge.resetSession()
 
         let finished = Date()
         let prefillSeconds = max(0.001, firstTokenAt!.timeIntervalSince(started))

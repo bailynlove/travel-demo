@@ -15,9 +15,9 @@
 1. 端侧 Qwen 根据生成规划页面信息拆解搜索项目。
 2. 薄后端的搜索 Skill Proxy 执行 FlyAI 等搜索 skill，只返回结构化搜索结果，不运行 LLM。
 3. 端侧 Qwen 阅读搜索结果，生成用户可见的攻略正文摘要。
-4. 端侧内置的结构化专辑生成 Skill 读取 PlanningRequest、攻略正文摘要和采纳攻略资料，生成完整 TravelPlanAlbum JSON。
-5. JSON 不展示为聊天正文，只用于专辑卡片和 Trip 数据。
-6. 只有完整专辑成功解析并通过校验后，才保存 Trip 与被采用的 Place / GuideCard。
+4. 端侧内置的结构化专辑生成 Skill 读取 PlanningRequest、攻略正文摘要和采纳攻略资料，生成 compact AlbumDraft；Swift 构建完整 TravelPlanAlbum。
+5. 草稿 / 专辑 JSON 不展示为聊天正文，只用于专辑卡片和 Trip 数据。
+6. 只有完整专辑成功构建并通过校验后，才保存 Trip 与被采用的 Place / GuideCard。
 
 深度搜索模式暂时隐藏，未来可作为更自由、更长链路的 agent loop 重新设计。
 
@@ -58,7 +58,8 @@
 - Search execution happens through a Search Skill Proxy on the thin backend. The proxy can adapt FlyAI search skills or similar providers, but it must remain pure data I/O and must not run LLM inference.
 - The second model node reads structured search results and produces a user-visible guide summary.
 - The third model node is the structured album generation Skill. It is an app-internal prompt skill running on the device model, not an external agent skill and not a backend LLM.
-- TravelPlanAlbum JSON is an internal artifact. It must not be rendered as assistant chat text.
+- The third model node outputs compact AlbumDraft; Swift builds the canonical TravelPlanAlbum and validates it before persistence.
+- AlbumDraft / TravelPlanAlbum JSON is an internal artifact. It must not be rendered as assistant chat text.
 - The conversation should render visible progress across stages, including search decomposition, search execution, guide summary generation, and album generation.
 - The conversation should render collapsible thinking for fast mode.
 - The conversation should render the guide summary as readable assistant content.
@@ -89,7 +90,7 @@
 - Implementing the future deep search mode as a free agent loop.
 - Deleting existing deep search code.
 - Running any LLM inference on the backend.
-- Showing raw TravelPlanAlbum JSON in the conversation.
+- Showing raw AlbumDraft / TravelPlanAlbum JSON in the conversation.
 - Persisting unadopted search candidates.
 - Building full provider coverage for every FlyAI search capability in the first slice.
 - Optimizing final model quality beyond the new loop shape, schema, and safe persistence behavior.

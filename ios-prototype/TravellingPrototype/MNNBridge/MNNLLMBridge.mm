@@ -78,9 +78,14 @@ using MNN::Transformer::Llm;
             maxNewTokens:(NSInteger)maxNewTokens
                   onToken:(void (^)(NSString *))onToken {
     if (!_llm) return @"";
+    // #151 — set max_new_tokens in config too, not just as the response() arg.
+    // MNN's config.json ships a default max_new_tokens (often 512); if it is
+    // smaller than the per-turn ceiling we pass to response(), the album JSON
+    // gets truncated regardless of the argument. Writing it into the config
+    // ensures the runtime ceiling wins.
     std::string cfg = thinking
-        ? "{\"jinja\":{\"context\":{\"enable_thinking\":true}}}"
-        : "{\"jinja\":{\"context\":{\"enable_thinking\":false}}}";
+        ? "{\"jinja\":{\"context\":{\"enable_thinking\":true}},\"max_new_tokens\":" + std::to_string((int)maxNewTokens) + "}"
+        : "{\"jinja\":{\"context\":{\"enable_thinking\":false}},\"max_new_tokens\":" + std::to_string((int)maxNewTokens) + "}";
     _llm->set_config(cfg);
 
     std::string full;
@@ -94,6 +99,13 @@ using MNN::Transformer::Llm;
     std::ostream os(&sb);
     _llm->response(std::string(prompt.UTF8String), &os, nullptr, (int)maxNewTokens);
     return [[NSString alloc] initWithBytes:full.data() length:full.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+/// #150 — clear the KV cache / conversation state so independent Agent Loop
+/// nodes don't accumulate memory. MNN's Llm exposes reset() for this.
+- (void)resetSession {
+    if (!_llm) return;
+    _llm->reset();
 }
 
 + (NSString *)runtimeVersion { return @"linked"; }
@@ -114,6 +126,7 @@ using MNN::Transformer::Llm;
                  thinking:(BOOL)thinking
             maxNewTokens:(NSInteger)maxNewTokens
                   onToken:(void (^)(NSString *))onToken { return @""; }
+- (void)resetSession { }
 + (NSString *)runtimeVersion { return @"unlinked"; }
 @end
 

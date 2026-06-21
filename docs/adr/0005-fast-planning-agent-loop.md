@@ -10,7 +10,7 @@
 
 ## 决策
 
-快速模式使用 Swift 拥有控制流的规划 Agent Loop：先把生成规划页面信息整理成 LLM 输入，再调用端侧 Qwen 拆解搜索项，经薄后端的搜索 Skill Proxy 执行 FlyAI 等纯数据搜索 skill，端侧 Qwen 阅读搜索结果生成用户可见的攻略正文摘要，最后由端侧内置的结构化专辑生成 Skill 输出完整 TravelPlanAlbum JSON。JSON 不展示为聊天正文，只用于专辑卡片和 Trip 数据；只有 JSON 成功解析并通过校验后，Trip 与被采用的 Place / GuideCard 一起提交。深度搜索模式入口暂时隐藏，未来可承载更自由的 agent loop。
+快速模式使用 Swift 拥有控制流的规划 Agent Loop：先把生成规划页面信息整理成 LLM 输入，再调用端侧 Qwen 拆解搜索项，经薄后端的搜索 Skill Proxy 执行 FlyAI 等纯数据搜索 skill，端侧 Qwen 阅读搜索结果生成用户可见的攻略正文摘要，最后由端侧内置的结构化专辑生成 Skill 输出 compact AlbumDraft，Swift 再构建完整 TravelPlanAlbum。草稿 / 专辑 JSON 不展示为聊天正文，只用于专辑卡片和 Trip 数据；只有 TravelPlanAlbum 成功构建并通过校验后，Trip 与被采用的 Place / GuideCard 一起提交。深度搜索模式入口暂时隐藏，未来可承载更自由的 agent loop。
 
 ## 取舍
 

@@ -4037,18 +4037,40 @@ struct ConversationBubble: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.white)
                 } else {
+                    // ADR-0006 — stage status line (正在规划搜索项 → 正在搜索 →
+                    // 规划中 → 生成专辑中 → 生成完毕). Spinner only while a stage is
+                    // in flight; on success it shows「生成完毕」beside the album card.
+                    if let status = message.statusText {
+                        HStack(spacing: 6) {
+                            if message.album == nil && message.generationError == nil {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(DS.brand)
+                            }
+                            Text(status)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(DS.brandDeep)
+                        }
+                    }
                     if !message.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         AssistantThinkingDisclosure(
                             text: message.thinkingText,
+                            title: message.thinkingDisclosureTitle,
                             isCollapsed: message.isThinkingCollapsed,
                             action: onToggleThinking
                         )
                     }
                     AssistantMarkdownText(message.text.isEmpty ? "…" : message.text)
                     if let album = message.album {
+                        // #135 — real, clickable album card once generation finishes.
                         ConversationAlbumCard(album: album) {
                             onOpenAlbum(album.trip)
                         }
+                    } else if message.isAlbumGenerating {
+                        // #135 — placeholder album card during「生成专辑中」: fades in,
+                        // not interactive. Replaced by the clickable card above once ready.
+                        AlbumGeneratingPlaceholderCard()
+                            .allowsHitTesting(false)
                     }
                     // #104 — developer-mode PP/TG footer under the model's reply.
                     if let footer = message.metrics?.footerText(developerModeEnabled: developerMode) {
@@ -4200,6 +4222,7 @@ struct ConversationSessionSidebarRow: View {
 
 struct AssistantThinkingDisclosure: View {
     let text: String
+    let title: String
     let isCollapsed: Bool
     let action: () -> Void
 
@@ -4209,7 +4232,7 @@ struct AssistantThinkingDisclosure: View {
                 HStack(spacing: 7) {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                         .font(.system(size: 11, weight: .bold))
-                    Text("模型思考")
+                    Text(title)
                         .font(.system(size: 13, weight: .semibold))
                     Spacer(minLength: 0)
                 }
@@ -4317,6 +4340,48 @@ struct AssistantMarkdownTable: View {
         let width = max(headers.count, cells.count, 1)
         if cells.count >= width { return Array(cells.prefix(width)) }
         return cells + Array(repeating: "", count: width - cells.count)
+    }
+}
+
+/// #135 — a non-clickable album card shown during「生成专辑中」. It fades in
+/// (opacity animates) to signal the album is materializing; once the real album
+/// arrives it is replaced by the clickable `ConversationAlbumCard`.
+struct AlbumGeneratingPlaceholderCard: View {
+    @State private var opacity: Double = 0.35
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(DS.brandTint)
+                .frame(width: 68, height: 68)
+                .overlay(
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(DS.brandDeep)
+                )
+            VStack(alignment: .leading, spacing: 4) {
+                Text("ALBUM")
+                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundStyle(DS.ink3)
+                Text("生成专辑中…")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DS.ink2)
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(DS.brand)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(DS.hairline))
+        .opacity(opacity)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                opacity = 0.9
+            }
+        }
     }
 }
 

@@ -16,7 +16,7 @@
 
 - **GuideCard（攻略卡）** — 关于某个 **Place** 的攻略内容：贴士、最佳时间、必体验、来源链接、可信度评分、是否已核实。是「攻略搜集 skill」的产物，挂在 Place 上（不挂 Stop，以便跨 Trip 复用）。
 - **采纳攻略资料** — 规划 Agent Loop 中被最终专辑采用的搜索资料；会沉淀为 Place / GuideCard 供后续 Trip 复用。未被采用的搜索候选不进入长期数据层。
-- **完整专辑提交** — 结构化专辑生成 Skill 输出的 TravelPlanAlbum 成功解析并通过校验后，Trip 与采纳攻略资料一起进入正式数据层；终止或失败不会保存半成品。
+- **完整专辑提交** — 结构化专辑生成 Skill 输出的专辑草稿经 Swift 构建为 TravelPlanAlbum 并通过校验后，Trip 与采纳攻略资料一起进入正式数据层；终止或失败不会保存半成品。
 
 ## 盯盘域 (Watch)
 
@@ -44,5 +44,6 @@
 - **深度搜索模式** — 暂时隐藏的增强规划模式；用于后续更长链路、更高等待容忍度的攻略搜集和对比优化。_Avoid_: 深度研究模式。
 - **规划 Agent Loop** — 快速模式里的有界规划流程，由 Swift 拥有控制流，按固定步骤调用模型、搜索 skill 和结构化专辑生成 skill。自由探索式 agent loop 留给深度搜索模式。
 - **搜索 Skill Proxy** — 薄后端上的纯数据工具适配层，负责执行 FlyAI 等搜索 skill 并返回结构化搜索结果；不运行 LLM，不负责攻略理解或规划推理。
-- **结构化专辑生成 Skill** — 端侧内置的 Prompt Skill，读取 PlanningRequest、攻略正文和采纳攻略资料，要求 Qwen 输出完整 TravelPlanAlbum JSON；JSON 不作为聊天正文展示，只用于生成专辑卡片和 Trip 数据。
-- **攻略正文摘要** — 规划 Agent Loop 中第二次模型调用生成的用户可读攻略内容，展示在旅人助手气泡中；它不同于内部的完整 TravelPlanAlbum JSON。
+- **搜索项（Search Task）** — 规划 Agent Loop 第一阶段端侧模型输出的结构化搜索任务载荷（含 query、destination、category、limit 等），交给搜索 Skill Proxy 执行。模型只产出搜索项，不直接调用网络、API key、endpoint 或 flypig CLI。`poi` 类搜索用于地点/餐厅/景点/日落点，`guide` 类搜索用于行程/路线/主题/攻略策略。
+- **结构化专辑生成 Skill** — 端侧内置的 Prompt Skill，读取 PlanningRequest、攻略正文和采纳攻略资料，要求 Qwen 输出 compact AlbumDraft；Swift 再构建完整 TravelPlanAlbum。草稿 / 专辑 JSON 不作为聊天正文展示，只用于生成专辑卡片和 Trip 数据。
+- **攻略正文摘要** — 规划 Agent Loop 中第二次模型调用生成的用户可读攻略内容，展示在旅人助手气泡中；它不同于内部的 AlbumDraft / TravelPlanAlbum 结构化数据。
