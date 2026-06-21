@@ -5325,20 +5325,20 @@ struct ConversationAlbumCard: View {
     }
 }
 
-/// Original simplified robot-cat glyph (round face + bell). NOT Doraemon artwork.
 struct MascotGlyph: View {
     var body: some View {
+        BundlePNGImage(name: "freego-assistant-avatar") {
+            AssistantAvatarFallback()
+        }
+    }
+}
+
+struct AssistantAvatarFallback: View {
+    var body: some View {
         ZStack {
-            Circle().fill(DS.brand)
-            VStack(spacing: 2) {
-                HStack(spacing: 5) {
-                    Capsule().fill(.white).frame(width: 3, height: 5)
-                    Capsule().fill(.white).frame(width: 3, height: 5)
-                }
-                Circle().fill(.white).frame(width: 3, height: 3)
-            }
-            .offset(y: -1)
-            Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(.white).offset(y: 9)
+            Circle().fill(Color(hex: 0x4CB8E8))
+            PenguinGlyph()
+                .padding(5)
         }
     }
 }

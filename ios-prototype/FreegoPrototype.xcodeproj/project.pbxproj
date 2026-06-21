@@ -21,6 +21,7 @@
 		187B1C732FDA57640003D87F /* watch.json in Resources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100046 /* watch.json */; };
 		188BEFF72FD6C5580048B573 /* MNNLLMBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */; };
 		188BEFF82FD6C5580048B573 /* MNNLLMEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */; };
+		A10F00012FE3000000000006 /* freego-assistant-avatar.png in Resources */ = {isa = PBXBuildFile; fileRef = A10F00012FE3000000000007 /* freego-assistant-avatar.png */; };
 		8F01A9B72A3C4D5E00100001 /* FreegoPrototypeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */; };
 		8F01A9B72A3C4D5E00100012 /* Core.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100013 /* Core.swift */; };
 		8F01A9B72A3C4D5E00100015 /* ProductDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F01A9B72A3C4D5E00100016 /* ProductDataStore.swift */; };
@@ -39,6 +40,7 @@
 		188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MNNLLMBridge.mm; sourceTree = "<group>"; };
 		188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MNNLLMEngine.swift; sourceTree = "<group>"; };
 		188BEFF92FD6C57E0048B573 /* FreegoPrototype-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FreegoPrototype-Bridging-Header.h"; sourceTree = "<group>"; };
+		A10F00012FE3000000000007 /* freego-assistant-avatar.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "freego-assistant-avatar.png"; sourceTree = "<group>"; };
 		8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreegoPrototypeApp.swift; sourceTree = "<group>"; };
 		8F01A9B72A3C4D5E00100003 /* FreegoPrototype.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FreegoPrototype.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F01A9B72A3C4D5E00100013 /* Core.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Core.swift; path = Sources/FreegoPrototypeCore/Core.swift; sourceTree = "<group>"; };
@@ -94,6 +96,14 @@
 			path = MNNBridge;
 			sourceTree = "<group>";
 		};
+		A10F00012FE3000000000005 /* Assets */ = {
+			isa = PBXGroup;
+			children = (
+				A10F00012FE3000000000007 /* freego-assistant-avatar.png */,
+			);
+			path = Assets;
+			sourceTree = "<group>";
+		};
 		8F01A9B72A3C4D5E00100005 = {
 			isa = PBXGroup;
 			children = (
@@ -108,6 +118,7 @@
 		8F01A9B72A3C4D5E00100006 /* FreegoPrototype */ = {
 			isa = PBXGroup;
 			children = (
+				A10F00012FE3000000000005 /* Assets */,
 				188BEFF62FD6C5580048B573 /* MNNBridge */,
 				8F01A9B72A3C4D5E00100002 /* FreegoPrototypeApp.swift */,
 			);
@@ -216,6 +227,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */,
+				A10F00012FE3000000000006 /* freego-assistant-avatar.png in Resources */,
 				187B1C692FDA57640003D87F /* adjustment-memory.sample.json in Resources */,
 				187B1C6A2FDA57640003D87F /* adjustment-preserve-fushimi-sunset.json in Resources */,
 				187B1C6B2FDA57640003D87F /* create-catalog.json in Resources */,
