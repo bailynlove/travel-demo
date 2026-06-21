@@ -222,48 +222,30 @@ public enum MNNNativeToolChatTemplate {
             "type": "function",
             "function": [
                 "name": TravelAlbumToolDispatcher.toolName,
-                "description": "Build and save a travel album from a compact AlbumDraft. The host validates the draft and renders the album card.",
+                "description": "Build and save a travel album from selected search-result IDs. The host constructs days, stops, times, kinds, and the album card.",
                 "parameters": [
                     "type": "object",
                     "properties": [
-                        "draft": [
-                            "type": "object",
-                            "description": "Compact AlbumDraft with non-empty title, subtitle, days, and stops.",
-                            "properties": [
-                                "title": ["type": "string"],
-                                "subtitle": ["type": "string"],
-                                "days": [
-                                    "type": "array",
-                                    "items": [
-                                        "type": "object",
-                                        "properties": [
-                                            "city": ["type": "string"],
-                                            "theme": ["type": "string"],
-                                            "stops": [
-                                                "type": "array",
-                                                "items": [
-                                                    "type": "object",
-                                                    "properties": [
-                                                        "name": ["type": "string"],
-                                                        "kind": [
-                                                            "type": "string",
-                                                            "enum": ["景点", "餐厅", "住宿", "交通", "自然"]
-                                                        ],
-                                                        "timeHint": ["type": "string"],
-                                                        "durationHint": ["type": "string"]
-                                                    ],
-                                                    "required": ["name", "kind"]
-                                                ]
-                                            ]
-                                        ],
-                                        "required": ["city", "theme", "stops"]
-                                    ]
-                                ]
-                            ],
-                            "required": ["title", "days"]
+                        "title": [
+                            "type": "string",
+                            "description": "Album title."
+                        ],
+                        "subtitle": [
+                            "type": "string",
+                            "description": "Optional album subtitle."
+                        ],
+                        "dayThemes": [
+                            "type": "array",
+                            "description": "One short theme per travel day.",
+                            "items": ["type": "string"]
+                        ],
+                        "selectedResultIds": [
+                            "type": "array",
+                            "description": "IDs from the provided candidate search material, ordered by itinerary flow.",
+                            "items": ["type": "string"]
                         ]
                     ],
-                    "required": ["draft"]
+                    "required": ["title", "selectedResultIds"]
                 ]
             ]
         ]
@@ -905,6 +887,20 @@ public struct AlbumDraft: Codable, Equatable, Sendable {
     }
 }
 
+public struct TravelAlbumToolSourceCandidate: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let category: String
+    public let snippet: String
+
+    public init(id: String, title: String, category: String, snippet: String) {
+        self.id = id
+        self.title = title
+        self.category = category
+        self.snippet = snippet
+    }
+}
+
 public enum TravelAlbumBuilder {
     public static func album(from response: String, request: PlanningRequest) -> TravelPlanAlbum? {
         for payload in jsonPayloads(in: response) {
@@ -1156,14 +1152,23 @@ public enum TravelAlbumToolDispatcher {
         streamedText: String,
         request: PlanningRequest
     ) -> TravelPlanAlbum? {
+        album(from: response, streamedText: streamedText, request: request, sourceCandidates: [])
+    }
+
+    public static func album(
+        from response: LLMResponse,
+        streamedText: String,
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
         for text in [response.text, streamedText] where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             for call in HermesToolCallParser.parse(text) where call.name == toolName {
-                if let album = album(from: call, request: request) {
+                if let album = album(from: call, request: request, sourceCandidates: sourceCandidates) {
                     return album
                 }
             }
             for call in NativeJSONToolCallParser.parse(text) where call.name == toolName {
-                if let album = album(from: call, request: request) {
+                if let album = album(from: call, request: request, sourceCandidates: sourceCandidates) {
                     return album
                 }
             }
@@ -1171,7 +1176,15 @@ public enum TravelAlbumToolDispatcher {
         return nil
     }
 
-    private static func album(from call: ParsedToolCall, request: PlanningRequest) -> TravelPlanAlbum? {
+    private static func album(
+        from call: ParsedToolCall,
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        if let album = albumFromIntent(arguments: call.arguments, request: request, sourceCandidates: sourceCandidates) {
+            return album
+        }
+
         let argumentKeys = ["draft", "albumDraft", "AlbumDraft", "arguments"]
         for key in argumentKeys {
             guard let rawValue = call.arguments[key] else { continue }
@@ -1184,7 +1197,15 @@ public enum TravelAlbumToolDispatcher {
         return nil
     }
 
-    private static func album(from call: NativeJSONToolCall, request: PlanningRequest) -> TravelPlanAlbum? {
+    private static func album(
+        from call: NativeJSONToolCall,
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        if let album = albumFromIntent(argumentsJSON: call.arguments, request: request, sourceCandidates: sourceCandidates) {
+            return album
+        }
+
         for payload in payloads(from: call.arguments) {
             if let album = TravelAlbumBuilder.album(from: payload, request: request) {
                 return album
@@ -1241,6 +1262,148 @@ public enum TravelAlbumToolDispatcher {
         else { return nil }
 
         return decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func albumFromIntent(
+        arguments: [String: String],
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        guard !sourceCandidates.isEmpty,
+              let title = present(arguments["title"]),
+              let selectedIDs = stringArray(from: arguments["selectedResultIds"] ?? arguments["sourceIds"] ?? arguments["resultIds"]),
+              !selectedIDs.isEmpty
+        else { return nil }
+
+        let dayThemes = stringArray(from: arguments["dayThemes"]) ?? []
+        return albumFromIntent(
+            title: title,
+            subtitle: present(arguments["subtitle"]),
+            dayThemes: dayThemes,
+            selectedResultIDs: selectedIDs,
+            request: request,
+            sourceCandidates: sourceCandidates
+        )
+    }
+
+    private static func albumFromIntent(
+        argumentsJSON: String,
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        for payload in payloads(from: argumentsJSON) {
+            guard let data = payload.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let title = present(object["title"] as? String),
+                  let selectedIDs = object["selectedResultIds"] as? [String] ?? object["sourceIds"] as? [String] ?? object["resultIds"] as? [String],
+                  !selectedIDs.isEmpty
+            else { continue }
+
+            return albumFromIntent(
+                title: title,
+                subtitle: present(object["subtitle"] as? String),
+                dayThemes: object["dayThemes"] as? [String] ?? [],
+                selectedResultIDs: selectedIDs,
+                request: request,
+                sourceCandidates: sourceCandidates
+            )
+        }
+        return nil
+    }
+
+    private static func albumFromIntent(
+        title: String,
+        subtitle: String?,
+        dayThemes: [String],
+        selectedResultIDs: [String],
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        let byID = Dictionary(uniqueKeysWithValues: sourceCandidates.map { ($0.id, $0) })
+        var seen: Set<String> = []
+        let selected = selectedResultIDs.compactMap { id -> TravelAlbumToolSourceCandidate? in
+            guard let candidate = byID[id], !seen.contains(candidate.id) else { return nil }
+            seen.insert(candidate.id)
+            return candidate
+        }
+
+        let dayCount = max(1, request.tripDayCount)
+        guard selected.count >= dayCount else { return nil }
+
+        let chunkSize = max(1, Int(ceil(Double(selected.count) / Double(dayCount))))
+        let days = (0..<dayCount).compactMap { dayIndex -> AlbumDraft.Day? in
+            let start = dayIndex * chunkSize
+            guard start < selected.count else { return nil }
+            let end = min(start + chunkSize, selected.count)
+            let dayCandidates = Array(selected[start..<end]).prefix(4)
+            let stops = dayCandidates.enumerated().map { stopIndex, candidate in
+                AlbumDraft.Stop(
+                    name: candidate.title,
+                    kind: kind(for: candidate),
+                    timeHint: timeHint(for: stopIndex),
+                    durationHint: "90m"
+                )
+            }
+            guard !stops.isEmpty else { return nil }
+            return AlbumDraft.Day(
+                city: request.destinations[min(dayIndex, max(0, request.destinations.count - 1))],
+                theme: present(dayThemes.indices.contains(dayIndex) ? dayThemes[dayIndex] : nil)
+                    ?? dayCandidates.map(\.title).joined(separator: "、"),
+                stops: stops
+            )
+        }
+
+        guard days.count == dayCount else { return nil }
+        return TravelAlbumBuilder.build(
+            draft: AlbumDraft(
+                title: title,
+                subtitle: subtitle ?? "\(request.origin)出发・\(dayCount)天",
+                destinations: request.destinations,
+                days: days
+            ),
+            request: request
+        )
+    }
+
+    private static func stringArray(from value: String?) -> [String]? {
+        guard let value = present(value) else { return nil }
+        if let data = value.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            return decoded.compactMap(present)
+        }
+        let split = value
+            .split { character in
+                character == "," || character == "，" || character == "\n" || character == "、"
+            }
+            .map(String.init)
+            .compactMap(present)
+        return split.isEmpty ? nil : split
+    }
+
+    private static func kind(for candidate: TravelAlbumToolSourceCandidate) -> StopKind {
+        let text = "\(candidate.category) \(candidate.title) \(candidate.snippet)"
+        if text.contains("住") || text.contains("酒店") || text.localizedCaseInsensitiveContains("hotel") {
+            return .lodging
+        }
+        if text.contains("餐") || text.contains("饭") || text.contains("火锅") || text.contains("美食") || text.localizedCaseInsensitiveContains("food") {
+            return .restaurant
+        }
+        if text.contains("交通") || text.contains("机场") || text.contains("火车") {
+            return .transportation
+        }
+        if text.contains("公园") || text.contains("自然") {
+            return .nature
+        }
+        return .attraction
+    }
+
+    private static func timeHint(for stopIndex: Int) -> String {
+        ["09:00", "14:00", "18:00", "20:00"][min(stopIndex, 3)]
+    }
+
+    private static func present(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 }
 

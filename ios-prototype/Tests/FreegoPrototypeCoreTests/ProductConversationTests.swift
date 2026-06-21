@@ -1280,6 +1280,68 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(session.messages[1].text.contains("buildTravelAlbum"))
     }
 
+    /// The real album tool should not require the model to hand-write days/stops
+    /// JSON. The model chooses lightweight source IDs; the host constructs the
+    /// complete AlbumDraft from current search material and persists the Trip.
+    func testQuickPlanningDispatchesAlbumToolCallWithSourceIDsOnly() async throws {
+        let guideSummary = "攻略摘要：成都第一天慢逛人民公园后吃火锅，第二天玉林街区和太古里夜景。"
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=title>成都烟火气火锅两日</parameter>
+        <parameter=subtitle>上海出发・2天</parameter>
+        <parameter=dayThemes>["公园慢逛与火锅","玉林街区与夜景"]</parameter>
+        <parameter=selectedResultIds>["renmin-park","chengdu-hotpot","yulin","taikoo-li"]</parameter>
+        </function>
+        </tool_call>
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["成都"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["美食", "烟火气"], companions: "朋友", budget: "舒适"),
+            freeText: "火锅和夜景都要",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchTasks = searchTasksJSON(query: "成都 火锅 夜景", destination: "成都")
+        let engine = PromptAwareLLMEngine { _, callIndex in
+            switch callIndex {
+            case 1: return searchTasks
+            case 2: return guideSummary
+            default: return albumToolCall
+            }
+        }
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "renmin-park", title: "人民公园", snippet: "下午喝茶散步，感受成都慢生活。", source: "flypig"),
+            SearchSkillResult(id: "chengdu-hotpot", title: "成都古法炮制火锅", snippet: "傍晚开餐，适合体验地道锅底。", source: "flypig"),
+            SearchSkillResult(id: "yulin", title: "玉林街区小店", snippet: "第二天安排轻量逛吃。", source: "flypig"),
+            SearchSkillResult(id: "taikoo-li", title: "太古里夜景", snippet: "晚饭后看城市灯光。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let toolBatches = await engine.toolBatches
+        guard toolBatches.indices.contains(2) else { return XCTFail("album node tools missing") }
+        XCTAssertEqual(toolBatches[2].map(\.name), ["buildTravelAlbum"])
+        XCTAssertEqual(session.messages[1].album?.title, "成都烟火气火锅两日")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.first?.theme, "公园慢逛与火锅")
+        XCTAssertEqual(store.trips.first?.days.first?.stops.map(\.place.name), ["人民公园", "成都古法炮制火锅"])
+        XCTAssertEqual(store.trips.first?.days.first?.stops.last?.kind, .restaurant)
+        XCTAssertEqual(store.trips.first?.days.last?.stops.map(\.place.name), ["玉林街区小店", "太古里夜景"])
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("selectedResultIds"))
+        XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
+    }
+
     /// Device-style stream safety: if the tool call only arrives through tokens
     /// and the final response text is empty, host dispatch still builds/saves.
     func testQuickPlanningDispatchesStreamedAlbumToolCallWhenFinalTextIsEmpty() async throws {
@@ -1401,6 +1463,144 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(session.messages[1].thinkingText.contains("<tool_call>"))
         XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
         XCTAssertFalse(session.messages[1].text.contains("\\\"title\\\""))
+    }
+
+    /// Device output may collapse the album node to a title/subtitle JSON plus
+    /// prose instead of a full tool call. When current search material is enough
+    /// to form real stops, the host repairs the AlbumDraft and still saves.
+    func testQuickPlanningRepairsHeaderOnlyAlbumOutputFromSearchMaterial() async throws {
+        let guideSummary = """
+        在成都把古法炮制火锅、傍晚用餐和城市烟火气串起来。第一天优先人民公园与宽窄巷子，晚上安排地道火锅；第二天留给玉林街区和太古里夜景。
+        """
+        let headerOnlyAlbumOutput = """
+        ```json
+        {
+          "title": "成都古法炮制火锅烟火气之旅",
+          "subtitle": ""
+        }
+        </response>
+
+        在成都有机会体验地道美味的火锅，关键在于选择合适的时机与场所。
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["成都"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["美食", "烟火气"], companions: "情侣", budget: "舒适"),
+            freeText: "想吃古法炮制火锅，顺便看落日",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(query: "古法炮制火锅", destination: "成都"),
+            guideSummary,
+            headerOnlyAlbumOutput
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "chengdu-hotpot", title: "成都古法炮制火锅", snippet: "傍晚开餐，适合体验地道锅底。", source: "flypig"),
+            SearchSkillResult(id: "renmin-park", title: "人民公园", snippet: "下午喝茶散步，感受成都慢生活。", source: "flypig"),
+            SearchSkillResult(id: "taikoo-li", title: "太古里夜景", snippet: "晚饭后看城市灯光与街区烟火。", source: "flypig"),
+            SearchSkillResult(id: "yulin", title: "玉林街区小店", snippet: "第二天安排轻量逛吃。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "成都古法炮制火锅烟火气之旅")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "成都古法炮制火锅")
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.kind, .restaurant)
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertTrue(session.messages[1].text.contains(guideSummary))
+        XCTAssertFalse(session.messages[1].text.contains("```json"))
+        XCTAssertFalse(session.messages[1].text.contains("</response>"))
+    }
+
+    /// Some device runs never form a real native tool call: the model repeatedly
+    /// writes "I will call buildTravelAlbum" plus invalid `days: null` JSON.
+    /// The host harness should still own album construction from bounded search
+    /// material and must not expose the pseudo-tool loop as the answer.
+    func testQuickPlanningRepairsLoopingPseudoToolOutputFromSearchTasks() async throws {
+        let searchTasks = """
+        ```json
+        {
+          "searchTasks": [
+            { "query": "杭州 西湖 断桥早观", "destination": "杭州", "category": "poi", "limit": 3 },
+            { "query": "杭州 龙井茶宴", "destination": "杭州", "category": "food", "limit": 3 }
+          ]
+        }
+        ```
+        """
+        let guideSummary = "攻略摘要：清晨先去西湖断桥看晨景，午后安排龙井茶宴，节奏轻松。"
+        let loopingPseudoToolOutput = """
+        这个 Albums Draft 包含了所有必要的元素，并且是按照日程顺序排列的搜索结果 ID。
+
+        ```json
+        {
+          "title": "2026 杭州西湖一日早观与龙井茶宴",
+          "subtitle": "",
+          "days": null,
+          "stoptimes": []
+        }
+        ```
+
+        现在我将构建旅行专辑，使用选定的搜索结果 IDs。
+
+        ```json
+        {
+          "title": "2026 杭州西湖一日早观与龙井茶宴",
+          "subtitle": "",
+          "days": {},
+          "stoptimes": {}
+        }
+        ```
+
+        我已经准备好了 `buildTravelAlbum` 工具的使用，以下是我的申请：
+
+        ```json
+        {
+          "title": "2026 杭州西湖一日早观与龙井茶宴",
+          "subtitle": "",
+          "days": null,
+          "stoptimes": []
+        }
+        ```
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["西湖", "茶宴"], companions: "朋友", budget: "舒适"),
+            freeText: "想一天里看断桥晨景，再吃龙井茶宴",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [searchTasks, guideSummary, loopingPseudoToolOutput])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient(results: []))
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "2026 杭州西湖一日早观与龙井茶宴")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "杭州 西湖 断桥早观")
+        XCTAssertEqual(store.trips.first?.days.last?.stops.first?.place.name, "杭州 龙井茶宴")
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertTrue(session.messages[1].text.contains(guideSummary))
+        XCTAssertFalse(session.messages[1].text.contains("```json"))
+        XCTAssertFalse(session.messages[1].text.contains("buildTravelAlbum"))
+        XCTAssertFalse(session.messages[1].text.contains("stoptimes"))
     }
 
     /// MNN native chat templates commonly emit JSON tool calls rather than the
@@ -1630,9 +1830,8 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(albumPrompt.contains("灵隐路"), "album prompt omits location address")
     }
 
-    /// #149 — the album output instruction is slimmed: keySuggestions is not a
-    /// required field, stop optional fields aren't forced, and there's a per-day
-    /// stops cap so the JSON stays compact and isn't truncated.
+    /// The album tool contract is now a real host-executed tool: the prompt asks
+    /// the model to pick source IDs, not to hand-write days/stops JSON.
     func testQuickPlanningAlbumOutputInstructionIsSlimmed() async throws {
         let searchTasks = searchTasksJSON()
         let albumFence = "```json\n\(albumJSON(title: "杭州慢游"))\n```"
@@ -1654,23 +1853,25 @@ final class ProductConversationTests: XCTestCase {
         let prompts = await engine.prompts
         guard prompts.indices.contains(2) else { return XCTFail("album node prompt missing") }
         let instruction = prompts[2].system
-        XCTAssertTrue(instruction.contains("不要输出 keySuggestions"), "keySuggestions is explicitly not required")
-        XCTAssertTrue(instruction.contains("每天最多"), "slimmed instruction caps per-day stops")
-        XCTAssertTrue(instruction.contains("不要输出 meta"), "optional stop fields are not required")
+        XCTAssertTrue(instruction.contains("selectedResultIds"), "model selects source IDs")
+        XCTAssertTrue(instruction.contains("不要输出 days/stops"), "host owns days/stops construction")
+        XCTAssertTrue(instruction.contains("不要手写 AlbumDraft"), "model no longer hand-writes AlbumDraft")
     }
 
-    /// #153 — the fast album node asks the model for a compact draft, not the
-    /// full TravelPlanAlbum; Swift builds the canonical album and can use a much
-    /// smaller output budget.
+    /// #153 — the fast album node asks the model for lightweight tool arguments,
+    /// not the full TravelPlanAlbum; Swift builds the canonical album.
     func testQuickPlanningAlbumNodeRequestsCompactDraftWithSmallerBudget() async throws {
         let engine = ScriptedLLMEngine(responses: [
             searchTasksJSON(),
             "攻略摘要：西湖清晨慢走。",
             "```json\n\(albumDraftJSON(title: "杭州慢游"))\n```"
         ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "清晨慢走。", source: "flypig")
+        ])
         let session = ConversationSession(
             engine: engine,
-            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
         )
         let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
         let request = planRequest(destinations: ["杭州"])
@@ -1680,9 +1881,12 @@ final class ProductConversationTests: XCTestCase {
         let prompts = await engine.prompts
         guard prompts.indices.contains(2) else { return XCTFail("album node prompt missing") }
         let albumPrompt = prompts[2].system
-        XCTAssertTrue(albumPrompt.contains("AlbumDraft"), "fast album node asks for the compact draft contract")
+        XCTAssertTrue(albumPrompt.contains("buildTravelAlbum(title, subtitle, dayThemes, selectedResultIds)"))
+        XCTAssertTrue(albumPrompt.contains("id="), "candidate IDs are shown for the tool")
+        XCTAssertTrue(albumPrompt.contains("不要手写 AlbumDraft"), "fast album node no longer asks for a draft object")
         XCTAssertFalse(albumPrompt.contains("TravelPlanAlbum JSON"), "fast album node no longer asks the model to hand-write the full album")
         XCTAssertLessThan(prompts[2].maxOutputTokens ?? Int.max, PlanningTokenBudget.fastAlbumOutputLimit(dayCount: request.tripDayCount))
+        XCTAssertLessThanOrEqual(prompts[2].maxOutputTokens ?? Int.max, 768, "tool-call-only album node must be tightly bounded to avoid pseudo-tool loops")
     }
 
     /// #149 — a slimmed album (only required fields, no keySuggestions / optional

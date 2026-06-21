@@ -727,11 +727,16 @@ public enum PlanningTokenBudget {
     public static func fastAlbumOutputLimit(dayCount: Int) -> Int {
         max(32768, dayCount * 4096 + 28672)
     }
-    /// #153 — the fast album node now asks for a compact AlbumDraft; Swift builds
-    /// the full TravelPlanAlbum, so the model no longer needs the large full-JSON
-    /// output ceiling.
+    /// #153/#161 — the fast album node now asks for one host tool call; Swift
+    /// builds the AlbumDraft and full TravelPlanAlbum. Keep this tightly bounded
+    /// so malformed pseudo-tool prose cannot loop for thousands of tokens.
+    public static func fastAlbumToolCallOutputLimit(dayCount: Int) -> Int {
+        min(768, max(512, dayCount * 96 + 384))
+    }
+
+    /// Backwards-compatible name used by earlier tests for the same album node.
     public static func fastAlbumDraftOutputLimit(dayCount: Int) -> Int {
-        max(2048, dayCount * 512 + 1024)
+        fastAlbumToolCallOutputLimit(dayCount: dayCount)
     }
     /// Planning path output ceiling: ~10x the default, so album JSON / multi-day
     /// plans aren't truncated mid-stream and fall back to template data (#101).
@@ -1156,7 +1161,7 @@ public struct FastPlanningAgentLoop: Sendable {
                     searchResultSets: searchResultSets
                 ),
                 estimatedTokens: 768,
-                maxOutputTokens: PlanningTokenBudget.fastAlbumDraftOutputLimit(dayCount: request.tripDayCount)
+                maxOutputTokens: PlanningTokenBudget.fastAlbumToolCallOutputLimit(dayCount: request.tripDayCount)
             ),
             mode: .nonThinking,
             tools: [ToolSpec(name: TravelAlbumToolDispatcher.toolName)],
@@ -1167,11 +1172,24 @@ public struct FastPlanningAgentLoop: Sendable {
         let streamedAlbumRawText = streamedAlbumText.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let albumText = rawAlbumText.isEmpty ? streamedAlbumRawText : rawAlbumText
 
-        if let album = TravelAlbumToolDispatcher.album(from: albumResponse, streamedText: streamedAlbumRawText, request: request) {
+        if let album = TravelAlbumToolDispatcher.album(
+            from: albumResponse,
+            streamedText: streamedAlbumRawText,
+            request: request,
+            sourceCandidates: Self.albumToolSources(from: searchResultSets, minCount: request.tripDayCount)
+        ) {
             return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
         }
 
         if let album = TravelAlbumBuilder.album(from: albumText, request: request) {
+            return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
+        }
+
+        if let album = Self.repairedAlbumFromSearchMaterial(
+            albumText: albumText,
+            request: request,
+            searchResultSets: searchResultSets
+        ) {
             return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
         }
 
@@ -1278,11 +1296,12 @@ public struct FastPlanningAgentLoop: Sendable {
     ) -> String {
         let destination = request.destinations.joined(separator: "、")
         let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
-        // #149/#151/#153 — keep the album prompt short: only a trimmed candidate
-        // list (title/snippet, capped at 6) so prefill stays small and the model
-        // only has to emit a compact AlbumDraft.
-        let candidates = searchResultSets.flatMap(\.results).prefix(6).map { result in
-            "- \(result.title)：\(result.snippet)"
+        // #149/#151/#153/#161 — keep the album prompt short and bounded. The
+        // host exposes only candidate IDs, and if Search returns no concrete
+        // rows we fall back to the already-decoded search tasks instead of
+        // asking the model to hand-write days/stops JSON.
+        let candidates = albumToolSources(from: searchResultSets, minCount: request.tripDayCount).prefix(6).map { candidate in
+            "- id=\(candidate.id)｜\(candidate.title)：\(candidate.snippet)"
         }.joined(separator: "\n")
 
         return """
@@ -1305,9 +1324,178 @@ public struct FastPlanningAgentLoop: Sendable {
         候选搜索资料（仅 id/标题/摘要）：
         \(candidates.isEmpty ? "（无）" : candidates)
 
-        可用宿主工具由 MNN tools 模板注入：buildTravelAlbum(draft: AlbumDraft)。
-        最后只调用一次 buildTravelAlbum，不要直接输出 JSON 围栏。draft 参数必须是 AlbumDraft 对象本身，不要再包一层 "AlbumDraft" 键。只输出字段：title、subtitle、days[{city,theme,stops[{name,kind,timeHint,durationHint}]}]。days 数量必须等于天数，每一天至少 1 个真实 stop，所有必要字段必须是非空真实内容，禁止输出 null、空字符串、空数组或占位符。每天最多 4 个 stops，不要输出 keySuggestions，不要输出 meta/bestTime/isWatched/isVerified/dateStart/destination 等正式专辑字段。内容必须来自本次研究结果，不要套用固定模板。
+        可用宿主工具由 MNN tools 模板注入：buildTravelAlbum(title, subtitle, dayThemes, selectedResultIds)。
+        最后只调用一次 buildTravelAlbum，不要直接输出 JSON 围栏。你只需要给标题、可选副标题、每天主题 dayThemes，以及按行程顺序选择候选搜索资料 id：selectedResultIds。不要输出 days/stops，不要手写 AlbumDraft 或 TravelPlanAlbum；Swift 会根据 selectedResultIds 构建天数、停留点、类型、时间和专辑卡片并保存。selectedResultIds 必须来自上方候选搜索资料的 id，数量至少等于天数，内容必须来自本次研究结果，不要套用固定模板。
         """
+    }
+
+    private static func albumToolSources(
+        from searchResultSets: [SearchResultSet],
+        minCount: Int = 1
+    ) -> [TravelAlbumToolSourceCandidate] {
+        var seenIDs: Set<String> = []
+        var seenTitles: Set<String> = []
+        var sources: [TravelAlbumToolSourceCandidate] = []
+
+        func appendSource(id: String, title: String, category: String, snippet: String) {
+            guard let title = present(title), !seenTitles.contains(title) else { return }
+            seenTitles.insert(title)
+            let baseID = present(id) ?? "source-\(sources.count + 1)"
+            let uniqueID: String
+            if !seenIDs.contains(baseID) {
+                uniqueID = baseID
+            } else {
+                var suffix = 2
+                var candidate = "\(baseID)-\(suffix)"
+                while seenIDs.contains(candidate) {
+                    suffix += 1
+                    candidate = "\(baseID)-\(suffix)"
+                }
+                uniqueID = candidate
+            }
+            seenIDs.insert(uniqueID)
+            sources.append(TravelAlbumToolSourceCandidate(
+                id: uniqueID,
+                title: title,
+                category: category,
+                snippet: snippet
+            ))
+        }
+
+        for set in searchResultSets {
+            for result in set.results {
+                appendSource(
+                    id: result.id,
+                    title: result.title,
+                    category: set.task.category,
+                    snippet: result.snippet
+                )
+            }
+        }
+
+        if sources.count < max(1, minCount) {
+            for (index, set) in searchResultSets.enumerated() {
+                appendSource(
+                    id: "search-task-\(index + 1)",
+                    title: set.task.query,
+                    category: set.task.category,
+                    snippet: "搜索任务：\(set.task.query)"
+                )
+                if sources.count >= max(1, minCount) { break }
+            }
+        }
+
+        return sources
+    }
+
+    private struct PartialAlbumHeader: Decodable {
+        let title: String?
+        let subtitle: String?
+    }
+
+    private struct AlbumRepairCandidate {
+        let title: String
+        let category: String
+        let snippet: String
+    }
+
+    private static func repairedAlbumFromSearchMaterial(
+        albumText: String,
+        request: PlanningRequest,
+        searchResultSets: [SearchResultSet]
+    ) -> TravelPlanAlbum? {
+        guard let header = partialAlbumHeader(from: albumText),
+              let title = present(header.title),
+              request.destinations.contains(where: { title.contains($0) })
+        else { return nil }
+
+        let dayCount = max(1, request.tripDayCount)
+        let candidates = repairCandidates(from: searchResultSets, minCount: dayCount)
+        guard candidates.count >= dayCount else { return nil }
+
+        let chunkSize = max(1, Int(ceil(Double(candidates.count) / Double(dayCount))))
+        let days = (0..<dayCount).compactMap { dayIndex -> AlbumDraft.Day? in
+            let start = dayIndex * chunkSize
+            guard start < candidates.count else { return nil }
+            let end = min(start + chunkSize, candidates.count)
+            let dayCandidates = Array(candidates[start..<end]).prefix(4)
+            let stops = dayCandidates.enumerated().map { stopIndex, candidate in
+                AlbumDraft.Stop(
+                    name: candidate.title,
+                    kind: repairKind(for: candidate),
+                    timeHint: repairTimeHint(for: stopIndex),
+                    durationHint: "90m"
+                )
+            }
+            guard !stops.isEmpty else { return nil }
+            return AlbumDraft.Day(
+                city: request.destinations[min(dayIndex, max(0, request.destinations.count - 1))],
+                theme: dayCandidates.map(\.title).joined(separator: "、"),
+                stops: stops
+            )
+        }
+
+        guard days.count == dayCount else { return nil }
+        let draft = AlbumDraft(
+            title: title,
+            subtitle: present(header.subtitle) ?? "\(request.origin)出发・\(dayCount)天",
+            destinations: request.destinations,
+            days: days
+        )
+        return TravelAlbumBuilder.build(draft: draft, request: request)
+    }
+
+    private static func partialAlbumHeader(from text: String) -> PartialAlbumHeader? {
+        guard let object = firstBalancedJSONObject(in: text),
+              let data = object.data(using: .utf8)
+        else { return nil }
+        return try? JSONDecoder().decode(PartialAlbumHeader.self, from: data)
+    }
+
+    private static func firstBalancedJSONObject(in text: String) -> String? {
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "{", let candidate = balancedJSONObjectCandidate(in: text, startingAt: index) {
+                return candidate
+            }
+            text.formIndex(after: &index)
+        }
+        return nil
+    }
+
+    private static func repairCandidates(
+        from searchResultSets: [SearchResultSet],
+        minCount: Int
+    ) -> [AlbumRepairCandidate] {
+        albumToolSources(from: searchResultSets, minCount: minCount).map { source in
+            AlbumRepairCandidate(title: source.title, category: source.category, snippet: source.snippet)
+        }
+    }
+
+    private static func repairKind(for candidate: AlbumRepairCandidate) -> StopKind {
+        let text = "\(candidate.category) \(candidate.title) \(candidate.snippet)"
+        if text.contains("住") || text.contains("酒店") || text.localizedCaseInsensitiveContains("hotel") {
+            return .lodging
+        }
+        if text.contains("餐") || text.contains("饭") || text.contains("火锅") || text.contains("美食") || text.localizedCaseInsensitiveContains("food") {
+            return .restaurant
+        }
+        if text.contains("交通") || text.contains("机场") || text.contains("火车") {
+            return .transportation
+        }
+        if text.contains("公园") || text.contains("自然") {
+            return .nature
+        }
+        return .attraction
+    }
+
+    private static func repairTimeHint(for stopIndex: Int) -> String {
+        ["09:00", "14:00", "18:00", "20:00"][min(stopIndex, 3)]
+    }
+
+    private static func present(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     private static func searchTasks(from text: String) -> [SearchSkillRequest]? {
