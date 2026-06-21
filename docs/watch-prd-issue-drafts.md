@@ -106,7 +106,7 @@ Add the monitor mode path where local MNN produces monitor parameters from the W
 
 - [ ] ToolManifest defines monitor mode parameters including Provider, WatchItem, date window, frequency tier, and NotificationPolicy.
 - [ ] Cloud creates independent MonitorJobs for WatchItems under the same WatchPlan.
-- [ ] MonitorJob applies user-selected frequency tiers of every 12h, every 6h, and every 1h while respecting ProviderQuota.
+- [ ] MonitorJob applies user-selected frequency tiers of every 12h, every 6h, and every 3h while respecting ProviderQuota.
 - [ ] Cloud appends every scheduled refresh as PricePoint and/or AvailabilityPoint, and also appends PriceEvent, AvailabilityEvent, and notification decisions to WatchDataFile or equivalent append-only sync output.
 - [ ] App sync pulls WatchData increments and updates local Watch views without full reload.
 

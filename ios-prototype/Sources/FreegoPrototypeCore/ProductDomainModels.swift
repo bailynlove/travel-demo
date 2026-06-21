@@ -9,10 +9,14 @@ public enum Confidence: String, Codable, Equatable, Sendable {
 public struct SourceRef: Codable, Equatable, Sendable {
     public let provider: String
     public let externalID: String
+    public let kind: String?
+    public let query: [String: String]?
 
-    public init(provider: String, externalID: String) {
+    public init(provider: String, externalID: String, kind: String? = nil, query: [String: String]? = nil) {
         self.provider = provider
         self.externalID = externalID
+        self.kind = kind
+        self.query = query
     }
 }
 

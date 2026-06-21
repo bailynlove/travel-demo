@@ -182,17 +182,73 @@ public struct CatalogOption: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct WatchPlanFileContent: Codable, Equatable, Sendable {
+    public let fileName: String
+    public let json: String
+    public let markdown: String
+
+    public init(fileName: String, json: String, markdown: String) {
+        self.fileName = fileName
+        self.json = json
+        self.markdown = markdown
+    }
+}
+
+public struct WatchRunStepContent: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let detail: String
+    public let status: String
+
+    public init(id: String, title: String, detail: String, status: String) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.status = status
+    }
+}
+
 public struct WatchScreenContent: Codable, Equatable, Sendable {
     public let tripTitle: String
     public let summaryTitle: String
     public let summarySubtitle: String
     public let items: [WatchContentItem]
+    public let planFile: WatchPlanFileContent?
+    public let runSteps: [WatchRunStepContent]
 
-    public init(tripTitle: String, summaryTitle: String, summarySubtitle: String, items: [WatchContentItem]) {
+    private enum CodingKeys: String, CodingKey {
+        case tripTitle
+        case summaryTitle
+        case summarySubtitle
+        case items
+        case planFile
+        case runSteps
+    }
+
+    public init(
+        tripTitle: String,
+        summaryTitle: String,
+        summarySubtitle: String,
+        items: [WatchContentItem],
+        planFile: WatchPlanFileContent? = nil,
+        runSteps: [WatchRunStepContent] = []
+    ) {
         self.tripTitle = tripTitle
         self.summaryTitle = summaryTitle
         self.summarySubtitle = summarySubtitle
         self.items = items
+        self.planFile = planFile
+        self.runSteps = runSteps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tripTitle = try container.decode(String.self, forKey: .tripTitle)
+        summaryTitle = try container.decode(String.self, forKey: .summaryTitle)
+        summarySubtitle = try container.decode(String.self, forKey: .summarySubtitle)
+        items = try container.decode([WatchContentItem].self, forKey: .items)
+        planFile = try container.decodeIfPresent(WatchPlanFileContent.self, forKey: .planFile)
+        runSteps = try container.decodeIfPresent([WatchRunStepContent].self, forKey: .runSteps) ?? []
     }
 }
 
