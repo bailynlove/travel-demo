@@ -64,6 +64,33 @@ final class ProductLLMSeamTests: XCTestCase {
         // metrics pass through unchanged.
         XCTAssertNotNil(response.metrics)
     }
+
+    func testMNNNativeToolChatTemplateBuildsMessagesAndToolContext() throws {
+        let prompt = Prompt(system: "生成专辑", estimatedTokens: 10)
+        let tools = [ToolSpec(name: TravelAlbumToolDispatcher.toolName)]
+
+        let messages = MNNNativeToolChatTemplate.messages(for: prompt, tools: tools)
+        XCTAssertEqual(messages.map(\.role), ["system", "user"])
+        XCTAssertEqual(messages.first?.content, "生成专辑")
+
+        let configJSON = MNNNativeToolChatTemplate.configJSON(
+            thinking: false,
+            maxNewTokens: 321,
+            tools: tools
+        )
+        let data = try XCTUnwrap(configJSON.data(using: .utf8))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["max_new_tokens"] as? Int, 321)
+        let jinja = try XCTUnwrap(object["jinja"] as? [String: Any])
+        let context = try XCTUnwrap(jinja["context"] as? [String: Any])
+        XCTAssertEqual(context["enable_thinking"] as? Bool, false)
+        let toolSchemas = try XCTUnwrap(context["tools"] as? [[String: Any]])
+        let firstFunction = try XCTUnwrap(toolSchemas.first?["function"] as? [String: Any])
+        XCTAssertEqual(firstFunction["name"] as? String, "buildTravelAlbum")
+        let parameters = try XCTUnwrap(firstFunction["parameters"] as? [String: Any])
+        let properties = try XCTUnwrap(parameters["properties"] as? [String: Any])
+        XCTAssertNotNil(properties["draft"])
+    }
 }
 
 private final class ResetCounter: @unchecked Sendable {

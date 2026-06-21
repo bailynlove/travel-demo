@@ -19,6 +19,14 @@ NS_ASSUME_NONNULL_BEGIN
             maxNewTokens:(NSInteger)maxNewTokens
                   onToken:(void (^_Nullable)(NSString *chunk))onToken;
 
+/// Runs one chat-template turn with native MNN ChatMessages plus jinja context
+/// (including tools/tool_choice when present). Each message dictionary carries
+/// `role` and `content`; use role `json` for complex raw JSON messages.
+- (NSString *)responseForChatMessages:(NSArray<NSDictionary<NSString *, NSString *> *> *)messages
+                      jinjaConfigJSON:(NSString *)jinjaConfigJSON
+                         maxNewTokens:(NSInteger)maxNewTokens
+                              onToken:(void (^_Nullable)(NSString *chunk))onToken;
+
 /// Clears the runtime's KV cache / conversation state. Call between independent
 /// turns (the Agent Loop nodes are independent prompts) so memory doesn't
 /// accumulate across the 3 heavy nodes and get the app killed. Blocking-ish.

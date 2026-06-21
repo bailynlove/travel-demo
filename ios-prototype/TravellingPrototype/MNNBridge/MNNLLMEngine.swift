@@ -53,12 +53,30 @@ actor MNNLLMEngine: LLMEngine {
             decodedTokens += max(1, chunk.count / 4)
             callerOnToken?(chunk)
         }
-        let text = bridge.response(
-            for: prompt.system,
-            thinking: thinking,
-            maxNewTokens: effectiveMaxNewTokens,
-            onToken: measuredOnToken
-        )
+        let text: String
+        if tools.isEmpty {
+            text = bridge.response(
+                for: prompt.system,
+                thinking: thinking,
+                maxNewTokens: effectiveMaxNewTokens,
+                onToken: measuredOnToken
+            )
+        } else {
+            let messages = MNNNativeToolChatTemplate.messages(for: prompt, tools: tools).map {
+                ["role": $0.role, "content": $0.content]
+            }
+            let configJSON = MNNNativeToolChatTemplate.configJSON(
+                thinking: thinking,
+                maxNewTokens: effectiveMaxNewTokens,
+                tools: tools
+            )
+            text = bridge.response(
+                forChatMessages: messages,
+                jinjaConfigJSON: configJSON,
+                maxNewTokens: effectiveMaxNewTokens,
+                onToken: measuredOnToken
+            )
+        }
         // If the model produced no streamed tokens (empty output), fall back to now.
         if firstTokenAt == nil { firstTokenAt = Date() }
         if decodedTokens == 0 { decodedTokens = max(1, text.count / 4) }
@@ -74,8 +92,9 @@ actor MNNLLMEngine: LLMEngine {
             decodeTokensPerSecond: Double(decodedTokens) / decodeSeconds
         )
 
-        // Surface any Hermes tool calls the model emitted (quick-mode tool use).
+        // Surface any tool calls the model emitted (Hermes XML or native JSON).
         let toolCalls = HermesToolCallParser.parse(text).map(\.name)
+            + NativeJSONToolCallParser.parse(text).map(\.name)
         return LLMResponse(text: text, toolCalls: toolCalls, metrics: metrics)
     }
 }

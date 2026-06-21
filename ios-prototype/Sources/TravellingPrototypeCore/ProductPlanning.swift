@@ -1212,16 +1212,8 @@ public struct FastPlanningAgentLoop: Sendable {
         候选搜索资料（仅 id/标题/摘要）：
         \(candidates.isEmpty ? "（无）" : candidates)
 
-        可用宿主工具：
-        <tool_call>
-        <function=buildTravelAlbum>
-        <parameter=draft>
-        {"title":"...","subtitle":"...","days":[{"city":"...","theme":"...","stops":[{"name":"...","kind":"景点","timeHint":"09:00","durationHint":"90m"}]}]}
-        </parameter>
-        </function>
-        </tool_call>
-
-        最后只输出一次 buildTravelAlbum 工具调用，不要直接输出 JSON 围栏。draft 参数必须是 AlbumDraft 对象本身，不要再包一层 "AlbumDraft" 键。只输出字段：title、subtitle、days[{city,theme,stops[{name,kind,timeHint,durationHint}]}]。days 数量必须等于天数，每一天至少 1 个真实 stop，所有必要字段必须是非空真实内容，禁止输出 null、空字符串、空数组或占位符。每天最多 4 个 stops，不要输出 keySuggestions，不要输出 meta/bestTime/isWatched/isVerified/dateStart/destination 等正式专辑字段。内容必须来自本次研究结果，不要套用固定模板。
+        可用宿主工具由 MNN tools 模板注入：buildTravelAlbum(draft: AlbumDraft)。
+        最后只调用一次 buildTravelAlbum，不要直接输出 JSON 围栏。draft 参数必须是 AlbumDraft 对象本身，不要再包一层 "AlbumDraft" 键。只输出字段：title、subtitle、days[{city,theme,stops[{name,kind,timeHint,durationHint}]}]。days 数量必须等于天数，每一天至少 1 个真实 stop，所有必要字段必须是非空真实内容，禁止输出 null、空字符串、空数组或占位符。每天最多 4 个 stops，不要输出 keySuggestions，不要输出 meta/bestTime/isWatched/isVerified/dateStart/destination 等正式专辑字段。内容必须来自本次研究结果，不要套用固定模板。
         """
     }
 

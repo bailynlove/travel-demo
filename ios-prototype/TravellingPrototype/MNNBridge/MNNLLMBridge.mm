@@ -53,6 +53,7 @@ private:
 }
 
 using MNN::Transformer::Llm;
+using MNN::Transformer::ChatMessages;
 
 @implementation MNNLLMBridge {
     Llm* _llm;
@@ -101,6 +102,34 @@ using MNN::Transformer::Llm;
     return [[NSString alloc] initWithBytes:full.data() length:full.size() encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+- (NSString *)responseForChatMessages:(NSArray<NSDictionary<NSString *, NSString *> *> *)messages
+                      jinjaConfigJSON:(NSString *)jinjaConfigJSON
+                         maxNewTokens:(NSInteger)maxNewTokens
+                              onToken:(void (^)(NSString *))onToken {
+    if (!_llm) return @"";
+    _llm->set_config(std::string(jinjaConfigJSON.UTF8String));
+
+    ChatMessages chatMessages;
+    chatMessages.reserve(messages.count);
+    for (NSDictionary<NSString *, NSString *> *message in messages) {
+        NSString *role = message[@"role"] ?: @"user";
+        NSString *content = message[@"content"] ?: @"";
+        chatMessages.emplace_back(std::string(role.UTF8String), std::string(content.UTF8String));
+    }
+
+    std::string full;
+    CallbackStreamBuf sb([&full, onToken](const std::string& chunk) {
+        full += chunk;
+        if (onToken) {
+            NSString* s = [[NSString alloc] initWithBytes:chunk.data() length:chunk.size() encoding:NSUTF8StringEncoding];
+            if (s) onToken(s);
+        }
+    });
+    std::ostream os(&sb);
+    _llm->response(chatMessages, &os, nullptr, (int)maxNewTokens);
+    return [[NSString alloc] initWithBytes:full.data() length:full.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
 /// #150 — clear the KV cache / conversation state so independent Agent Loop
 /// nodes don't accumulate memory. MNN's Llm exposes reset() for this.
 - (void)resetSession {
@@ -126,6 +155,10 @@ using MNN::Transformer::Llm;
                  thinking:(BOOL)thinking
             maxNewTokens:(NSInteger)maxNewTokens
                   onToken:(void (^)(NSString *))onToken { return @""; }
+- (NSString *)responseForChatMessages:(NSArray<NSDictionary<NSString *, NSString *> *> *)messages
+                      jinjaConfigJSON:(NSString *)jinjaConfigJSON
+                         maxNewTokens:(NSInteger)maxNewTokens
+                              onToken:(void (^)(NSString *))onToken { return @""; }
 - (void)resetSession { }
 + (NSString *)runtimeVersion { return @"unlinked"; }
 @end

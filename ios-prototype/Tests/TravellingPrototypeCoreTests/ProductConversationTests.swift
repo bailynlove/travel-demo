@@ -1311,6 +1311,98 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
     }
 
+    /// MNN native chat templates commonly emit JSON tool calls rather than the
+    /// Hermes XML variant. Host dispatch still owns building/saving the album.
+    func testQuickPlanningDispatchesNativeJSONAlbumToolCall() async throws {
+        let guideSummary = "攻略摘要：西湖清晨慢走，下午去湖滨。"
+        let arguments = try XCTUnwrap(String(
+            data: JSONEncoder().encode("{\"draft\":\(albumDraftJSON(title: "杭州慢游"))}"),
+            encoding: .utf8
+        ))
+        let nativeToolCall = """
+        {
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "buildTravelAlbum",
+                "arguments": \(arguments)
+              }
+            }
+          ]
+        }
+        """
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(),
+            guideSummary,
+            nativeToolCall
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "杭州慢游")
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "西湖")
+        XCTAssertFalse(session.messages[1].text.contains("tool_call"))
+        XCTAssertFalse(session.messages[1].text.contains("buildTravelAlbum"))
+    }
+
+    /// Device outputs may include richer prose fields and kind aliases such as
+    /// "备选景点"; the album builder should normalize them instead of dropping
+    /// the whole album and leaving no card.
+    func testQuickPlanningBuildsAlbumFromRicherDraftWithKindAliases() async throws {
+        let guideSummary = "攻略摘要：中山公园清晨拍湖面，之后去卢沟桥。"
+        let richDraft = """
+        {
+          "title": "京城漫步：历史文化与光影捕捉指南",
+          "subtitle": "2天",
+          "days": [
+            {
+              "city": "北京",
+              "theme": "视觉艺术与光影捕捉",
+              "stops": [
+                {
+                  "name": "中山公园",
+                  "kind": "景点",
+                  "timeHint": "清晨 (8:30)",
+                  "durationHint": "约 45 分钟",
+                  "description": "避开上午高峰。"
+                },
+                {
+                  "name": "北海公园",
+                  "kind": "备选景点",
+                  "timeHint": "若有雨天临时调整至此处",
+                  "durationHint": "灵活时段",
+                  "note": "如遇恶劣天气则作为主要拍摄点。"
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(query: "北京 光影 公园", destination: "北京"),
+            guideSummary,
+            "```json\n\(richDraft)\n```"
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: RecordingSearchSkillProxyClient())
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["北京"]), mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "京城漫步：历史文化与光影捕捉指南")
+        XCTAssertEqual(session.messages[1].album?.trip.days.first?.stops.last?.kind, .attraction)
+        XCTAssertEqual(store.trips.first?.days.first?.stops.last?.place.name, "北海公园")
+        XCTAssertFalse(session.messages[1].text.contains("\"description\""))
+    }
+
     /// #152/#153 — compact drafts with blank core Trip / Day / Stop content fail
     /// safely and do not save a low-quality Trip.
     func testQuickPlanningBlankCompactDraftFailsSafely() async throws {

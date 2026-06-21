@@ -155,6 +155,121 @@ public extension LLMEngine {
     }
 }
 
+public struct MNNChatTemplateMessage: Equatable, Sendable {
+    public let role: String
+    public let content: String
+
+    public init(role: String, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+public enum MNNNativeToolChatTemplate {
+    public static func messages(for prompt: Prompt, tools: [ToolSpec]) -> [MNNChatTemplateMessage] {
+        guard !tools.isEmpty else {
+            return [MNNChatTemplateMessage(role: "user", content: prompt.system)]
+        }
+        return [
+            MNNChatTemplateMessage(role: "system", content: prompt.system),
+            MNNChatTemplateMessage(role: "user", content: "请根据系统指令调用可用工具完成任务。")
+        ]
+    }
+
+    public static func configJSON(thinking: Bool, maxNewTokens: Int, tools: [ToolSpec]) -> String {
+        let object: [String: Any] = [
+            "jinja": [
+                "context": [
+                    "enable_thinking": thinking,
+                    "tools": toolSchemas(for: tools),
+                    "tool_choice": tools.isEmpty ? "none" : "auto"
+                ] as [String: Any]
+            ],
+            "max_new_tokens": maxNewTokens
+        ]
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{\"jinja\":{\"context\":{\"enable_thinking\":\(thinking)}},\"max_new_tokens\":\(maxNewTokens)}"
+        }
+        return json
+    }
+
+    private static func toolSchemas(for tools: [ToolSpec]) -> [[String: Any]] {
+        tools.map { tool in
+            switch tool.name {
+            case TravelAlbumToolDispatcher.toolName:
+                albumToolSchema
+            default:
+                [
+                    "type": "function",
+                    "function": [
+                        "name": tool.name,
+                        "description": "Host-executed tool.",
+                        "parameters": [
+                            "type": "object",
+                            "properties": [:],
+                            "additionalProperties": true
+                        ]
+                    ]
+                ]
+            }
+        }
+    }
+
+    private static var albumToolSchema: [String: Any] {
+        [
+            "type": "function",
+            "function": [
+                "name": TravelAlbumToolDispatcher.toolName,
+                "description": "Build and save a travel album from a compact AlbumDraft. The host validates the draft and renders the album card.",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "draft": [
+                            "type": "object",
+                            "description": "Compact AlbumDraft with non-empty title, subtitle, days, and stops.",
+                            "properties": [
+                                "title": ["type": "string"],
+                                "subtitle": ["type": "string"],
+                                "days": [
+                                    "type": "array",
+                                    "items": [
+                                        "type": "object",
+                                        "properties": [
+                                            "city": ["type": "string"],
+                                            "theme": ["type": "string"],
+                                            "stops": [
+                                                "type": "array",
+                                                "items": [
+                                                    "type": "object",
+                                                    "properties": [
+                                                        "name": ["type": "string"],
+                                                        "kind": [
+                                                            "type": "string",
+                                                            "enum": ["景点", "餐厅", "住宿", "交通", "自然"]
+                                                        ],
+                                                        "timeHint": ["type": "string"],
+                                                        "durationHint": ["type": "string"]
+                                                    ],
+                                                    "required": ["name", "kind"]
+                                                ]
+                                            ]
+                                        ],
+                                        "required": ["city", "theme", "stops"]
+                                    ]
+                                ]
+                            ],
+                            "required": ["title", "days"]
+                        ]
+                    ],
+                    "required": ["draft"]
+                ]
+            ]
+        ]
+    }
+}
+
 /// #150 — wraps an `LLMEngine` and invokes `reset` before and after every
 /// `generate` call. The Agent Loop's nodes are independent prompts, so resetting
 /// the runtime's KV cache / conversation state around each one prevents memory
@@ -707,6 +822,54 @@ public struct AlbumDraft: Codable, Equatable, Sendable {
             self.timeHint = timeHint
             self.durationHint = durationHint
         }
+
+        private enum CodingKeys: String, CodingKey {
+            case name
+            case kind
+            case timeHint
+            case durationHint
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                name: try c.decode(String.self, forKey: .name),
+                kind: Self.decodeKind(try c.decode(String.self, forKey: .kind)),
+                timeHint: try c.decodeIfPresent(String.self, forKey: .timeHint),
+                durationHint: try c.decodeIfPresent(String.self, forKey: .durationHint)
+            )
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(timeHint, forKey: .timeHint)
+            try c.encodeIfPresent(durationHint, forKey: .durationHint)
+        }
+
+        private static func decodeKind(_ rawValue: String) -> StopKind {
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let kind = StopKind(rawValue: value) {
+                return kind
+            }
+            if value.contains("餐") || value.localizedCaseInsensitiveContains("food") {
+                return .restaurant
+            }
+            if value.contains("住") || value.contains("酒店") || value.localizedCaseInsensitiveContains("hotel") {
+                return .lodging
+            }
+            if value.contains("交通") || value.contains("车") || value.localizedCaseInsensitiveContains("transport") {
+                return .transportation
+            }
+            if value.contains("自然") || value.contains("公园") {
+                return .nature
+            }
+            if value.contains("景") || value.contains("拍摄") || value.contains("备选") {
+                return .attraction
+            }
+            return .attraction
+        }
     }
 
     public let title: String
@@ -979,6 +1142,11 @@ public enum TravelAlbumToolDispatcher {
                     return album
                 }
             }
+            for call in NativeJSONToolCallParser.parse(text) where call.name == toolName {
+                if let album = album(from: call, request: request) {
+                    return album
+                }
+            }
         }
         return nil
     }
@@ -991,6 +1159,15 @@ public enum TravelAlbumToolDispatcher {
                 if let album = TravelAlbumBuilder.album(from: payload, request: request) {
                     return album
                 }
+            }
+        }
+        return nil
+    }
+
+    private static func album(from call: NativeJSONToolCall, request: PlanningRequest) -> TravelPlanAlbum? {
+        for payload in payloads(from: call.arguments) {
+            if let album = TravelAlbumBuilder.album(from: payload, request: request) {
+                return album
             }
         }
         return nil
@@ -1012,6 +1189,187 @@ public enum TravelAlbumToolDispatcher {
             seen.insert(payload)
             return true
         }
+    }
+}
+
+public struct NativeJSONToolCall: Equatable, Sendable {
+    public let name: String
+    public let arguments: String
+
+    public init(name: String, arguments: String) {
+        self.name = name
+        self.arguments = arguments
+    }
+}
+
+public enum NativeJSONToolCallParser {
+    public static func parse(_ text: String) -> [NativeJSONToolCall] {
+        var calls: [NativeJSONToolCall] = []
+        for payload in jsonPayloads(in: text) {
+            guard let data = payload.data(using: .utf8) else { continue }
+            if let envelope = try? JSONDecoder().decode(ToolCallsEnvelope.self, from: data) {
+                calls.append(contentsOf: envelope.toolCalls.compactMap(\.nativeCall))
+            }
+            if let direct = try? JSONDecoder().decode(DirectToolCall.self, from: data),
+               let native = direct.nativeCall {
+                calls.append(native)
+            }
+        }
+        return calls
+    }
+
+    private struct ToolCallsEnvelope: Decodable {
+        let toolCalls: [DirectToolCall]
+
+        private enum CodingKeys: String, CodingKey {
+            case toolCalls = "tool_calls"
+        }
+    }
+
+    private struct DirectToolCall: Decodable {
+        let name: String?
+        let arguments: JSONValue?
+        let function: FunctionCall?
+
+        var nativeCall: NativeJSONToolCall? {
+            if let function {
+                return NativeJSONToolCall(name: function.name, arguments: function.arguments.stringified)
+            }
+            guard let name, let arguments else { return nil }
+            return NativeJSONToolCall(name: name, arguments: arguments.stringified)
+        }
+    }
+
+    private struct FunctionCall: Decodable {
+        let name: String
+        let arguments: JSONValue
+    }
+
+    private enum JSONValue: Decodable {
+        case string(String)
+        case object([String: JSONValue])
+        case array([JSONValue])
+        case number(Double)
+        case bool(Bool)
+        case null
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() {
+                self = .null
+            } else if let value = try? container.decode(String.self) {
+                self = .string(value)
+            } else if let value = try? container.decode(Bool.self) {
+                self = .bool(value)
+            } else if let value = try? container.decode(Double.self) {
+                self = .number(value)
+            } else if let value = try? container.decode([JSONValue].self) {
+                self = .array(value)
+            } else {
+                self = .object(try container.decode([String: JSONValue].self))
+            }
+        }
+
+        var stringified: String {
+            switch self {
+            case .string(let value):
+                return value
+            default:
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                guard let data = try? encoder.encode(encodable),
+                      let json = String(data: data, encoding: .utf8) else {
+                    return ""
+                }
+                return json
+            }
+        }
+
+        private var encodable: AnyEncodableJSONValue {
+            AnyEncodableJSONValue(self)
+        }
+    }
+
+    private struct AnyEncodableJSONValue: Encodable {
+        let value: JSONValue
+
+        init(_ value: JSONValue) {
+            self.value = value
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch value {
+            case .string(let value):
+                try container.encode(value)
+            case .object(let value):
+                try container.encode(value.mapValues(AnyEncodableJSONValue.init))
+            case .array(let value):
+                try container.encode(value.map(AnyEncodableJSONValue.init))
+            case .number(let value):
+                try container.encode(value)
+            case .bool(let value):
+                try container.encode(value)
+            case .null:
+                try container.encodeNil()
+            }
+        }
+    }
+
+    private static func jsonPayloads(in text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payloads = trimmed.isEmpty ? [] : [trimmed]
+        payloads.append(contentsOf: balancedJSONObjectCandidates(in: text))
+        var seen: Set<String> = []
+        return payloads.filter { payload in
+            guard !seen.contains(payload) else { return false }
+            seen.insert(payload)
+            return true
+        }
+    }
+
+    private static func balancedJSONObjectCandidates(in text: String) -> [String] {
+        var results: [String] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "{", let candidate = balancedJSONObjectCandidate(in: text, startingAt: index) {
+                results.append(candidate)
+            }
+            text.formIndex(after: &index)
+        }
+        return results
+    }
+
+    private static func balancedJSONObjectCandidate(in text: String, startingAt start: String.Index) -> String? {
+        var depth = 0
+        var isInsideString = false
+        var isEscaping = false
+        var index = start
+
+        while index < text.endIndex {
+            let character = text[index]
+            if isInsideString {
+                if isEscaping {
+                    isEscaping = false
+                } else if character == "\\" {
+                    isEscaping = true
+                } else if character == "\"" {
+                    isInsideString = false
+                }
+            } else if character == "\"" {
+                isInsideString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}", depth > 0 {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[start...index])
+                }
+            }
+            text.formIndex(after: &index)
+        }
+
+        return nil
     }
 }
 
