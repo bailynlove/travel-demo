@@ -255,6 +255,7 @@ public struct ConversationPagePresentation: Codable, Equatable, Sendable {
 public enum FloatingChromePresentation: String, Codable, Equatable, Sendable {
     case foregroundChromeVisible
     case tripNowTakesOver
+    case tripAlbumTakesOver
     case sidebarTakesOver
 }
 
@@ -279,7 +280,7 @@ public struct InProgressEvent: Codable, Equatable, Identifiable, Sendable {
 public enum InProgressEvents {
     public static let designReference: [InProgressEvent] = [
         .init(kind: .trip, tag: "行程中", title: "关西の初夏 · 第 3 天", subtitle: "下一站 伏见稻荷大社 · 电车 18 分", progress: 0.62),
-        .init(kind: .watch, tag: "盯盘中", title: "上海 → 大阪 · ¥438", subtitle: "较昨日 ↓ ¥220 · 建议下单", progress: 0.34)
+        .init(kind: .watch, tag: "盯盘中", title: "上海 → 大阪 · ¥438", subtitle: "较昨日 ↓ ¥220 · 可考虑预订", progress: 0.34)
     ]
 }
 
@@ -352,6 +353,9 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var floatingChromePresentation: FloatingChromePresentation {
         if isTripNowPresented {
             return .tripNowTakesOver
+        }
+        if isTripAlbumPresented {
+            return .tripAlbumTakesOver
         }
         if isMeSidebarOpen {
             return .sidebarTakesOver
@@ -475,6 +479,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
 
     public mutating func openTripAlbumFromHome() {
         isTripNowPresented = false
+        isTripLibraryPresented = false
         isTripAlbumPresented = true
         selectedPlaceStopID = nil
         pendingOverlayDestination = nil

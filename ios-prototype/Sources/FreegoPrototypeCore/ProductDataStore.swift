@@ -787,6 +787,16 @@ public final class SwiftDataTripRepository {
         try context.save()
     }
 
+    public func setWatchItemsActive(tripID: String, enabled: Bool) throws {
+        for row in try watchRows(tripID: tripID) {
+            var item = try decoder.decode(DomainWatchItem.self, from: row.payload)
+            item.isActive = enabled
+            item.pricePoints = []
+            row.payload = try encoder.encode(item)
+        }
+        try context.save()
+    }
+
     private func upsertWatchItem(_ item: DomainWatchItem, tripID: String, payload: Data) throws {
         if let existing = try fetchWatch(id: item.id) {
             existing.tripID = tripID

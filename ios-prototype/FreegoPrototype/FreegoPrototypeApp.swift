@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct FreegoPrototypeApp: App {
@@ -163,6 +164,11 @@ struct PrototypeRoot: View {
     private var currentTrip: TripNowTrip { productStore.currentProjection }
     private var activeAlbumTrip: TripNowTrip { presentedAlbumTrip ?? currentTrip }
     private var activeAlbumTripID: String? { presentedAlbumTripID ?? productStore.currentTripID }
+    private var activeAlbumWatchItems: [DomainWatchItem] {
+        _ = productStore.watchItemsRevision
+        guard let id = activeAlbumTripID else { return [] }
+        return productStore.watchItems(forTripID: id)
+    }
     private var homeContent: HomeContent { productStore.homeContent(fallback: productData.home) }
 
     private func openTripAlbum(id: String) {
@@ -252,7 +258,7 @@ struct PrototypeRoot: View {
             if shellState.isTripAlbumPresented {
                 TripAlbumOverlay(
                     trip: activeAlbumTrip,
-                    hasWatchItems: activeAlbumTripID.map { !productStore.watchItems(forTripID: $0).isEmpty } ?? false,
+                    watchItems: activeAlbumWatchItems,
                     onClose: {
                         let destination = shellState.closeTripAlbum()
                         presentedAlbumTrip = nil
@@ -263,6 +269,11 @@ struct PrototypeRoot: View {
                     },
                     onOpenStop: { stop in
                         shellState.openPlaceDetail(stopID: stop.id)
+                    },
+                    onWatchEnabledChange: { enabled in
+                        if let tripID = activeAlbumTripID {
+                            productStore.setWatchItemsActive(forTripID: tripID, enabled: enabled)
+                        }
                     },
                     onWatch: {
                         shellState.activeView = .watch
@@ -396,9 +407,16 @@ enum DS {
     static let ink2 = Color(hex: 0x756C60)
     static let ink3 = Color(hex: 0xA39B90)
     static let hairline = Color(hex: 0xE4DDD2)
-    static let brand = Color(hex: 0x3F8066)
-    static let brandDeep = Color(hex: 0x2F6C55)
-    static let brandTint = Color(hex: 0xE0F2EA)
+    static let brand = Color(hex: 0xFFDC72)
+    static let brandDeep = Color(hex: 0x7A5600)
+    static let brandTint = Color(hex: 0xFFFEB8)
+    static let brandOn = ink
+    static let iconYellow = Color(hex: 0xFFF6A7)
+    static let iconYellowSoft = Color(hex: 0xFFF6A7)
+    static let iconOrange = Color(hex: 0xFF8A00)
+    static let routeBlue = Color(hex: 0x6BAED3)
+    static let routeBlueTint = Color(hex: 0xD8EEF6)
+    static let stampRed = Color(hex: 0xB26058)
     static let terra = Color(hex: 0xC07050)
     static let terraTint = Color(hex: 0xF5E1D6)
     static let ochre = Color(hex: 0xD3AA55)
@@ -539,14 +557,14 @@ struct PrototypeTabBar: View {
                             .font(.system(size: item.isPrimary ? 24 : 20, weight: .semibold))
                             .frame(width: item.isPrimary ? 52 : 38, height: item.isPrimary ? 52 : 34)
                             .background(item.isPrimary ? DS.brand : Color.clear)
-                            .foregroundStyle(item.isPrimary ? .white : (selection == item.route ? DS.brand : DS.ink3))
+                            .foregroundStyle(item.isPrimary ? DS.brandOn : (selection == item.route ? DS.brandDeep : DS.ink3))
                             .clipShape(RoundedRectangle(cornerRadius: item.isPrimary ? 18 : 10, style: .continuous))
                             .shadow(color: presentation.castsShadow ? DS.brand.opacity(0.30) : .clear, radius: 11, y: 6)
                             .offset(y: CGFloat(presentation.verticalOffset))
                         if !item.isPrimary {
                             Text(item.title)
                                 .font(.system(size: 10, weight: selection == item.route ? .semibold : .medium))
-                                .foregroundStyle(selection == item.route ? DS.brand : DS.ink3)
+                                .foregroundStyle(selection == item.route ? DS.brandDeep : DS.ink3)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -615,7 +633,7 @@ struct FloatingGlassLayer: View {
                                 Image(systemName: "sparkles").font(.system(size: 18, weight: .semibold))
                                 Text("生成行程").font(.system(size: 16, weight: .semibold))
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(DS.brandOn)
                             .frame(maxWidth: .infinity)
                             .frame(height: 62)
                             .background(DS.brand)
@@ -665,12 +683,18 @@ struct InProgressBar: View {
 
             Button(action: onOpen) {
                 HStack(spacing: 11) {
-                    PhotoBlock(tone: event.kind == .trip ? DS.sage : DS.terra, height: 42, overlay: AnyView(
-                        Image(systemName: icon)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(DS.ink2.opacity(0.72))
-                    ))
-                    .frame(width: 42)
+                    Group {
+                        if event.kind == .trip {
+                            FreegoAppIconMark(size: 42)
+                        } else {
+                            PhotoBlock(tone: DS.terra, height: 42, overlay: AnyView(
+                                Image(systemName: icon)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(DS.ink2.opacity(0.72))
+                            ))
+                            .frame(width: 42)
+                        }
+                    }
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -946,7 +970,7 @@ struct TripDayHeader: View {
             HStack(spacing: 8) {
                 SectionLabel("DAY \(String(format: "%02d", index + 1)) / \(trip.days.count)")
                 if index == trip.todayIndex {
-                    Badge(title: "今天", color: DS.brand, inverted: true)
+                    Badge(title: "今天", color: DS.brand, inverted: true, onColor: DS.brandOn)
                 }
             }
             Text(day.theme)
@@ -1073,7 +1097,9 @@ struct TripStopRow: View {
                 Text(stop.time)
                     .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(DS.ink2)
-                    .frame(width: 38, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(width: 50, alignment: .trailing)
 
                 HStack(spacing: 12) {
                     PhotoBlock(tone: stopToneColor(stop.tone), height: 56, overlay: AnyView(
@@ -1094,7 +1120,7 @@ struct TripStopRow: View {
                             if stop.isWatched {
                                 Image(systemName: "gauge.with.dots.needle.bottom.50percent")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(DS.brand)
+                                    .foregroundStyle(DS.brandDeep)
                             }
                         }
                         Text(stop.name)
@@ -1105,7 +1131,7 @@ struct TripStopRow: View {
                             if stop.isVerified {
                                 Image(systemName: "checkmark.circle")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(DS.brand)
+                                    .foregroundStyle(DS.brandDeep)
                             }
                             Text(stop.meta)
                                 .font(.system(size: 12, weight: .medium))
@@ -1132,9 +1158,10 @@ struct TripStopRow: View {
 
 struct TripAlbumOverlay: View {
     let trip: TripNowTrip
-    let hasWatchItems: Bool
+    let watchItems: [DomainWatchItem]
     let onClose: () -> Void
     let onOpenStop: (TripNowStop) -> Void
+    let onWatchEnabledChange: (Bool) -> Void
     let onWatch: () -> Void
 
     var body: some View {
@@ -1151,18 +1178,6 @@ struct TripAlbumOverlay: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                if !hasWatchItems {
-                    Button(action: onWatch) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "gauge.with.dots.needle.bottom.50percent")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("去盯盘")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .foregroundStyle(DS.brandDeep)
-                    }
-                    .buttonStyle(.plain)
-                }
                 IconButton(systemName: "square.and.arrow.up")
             }
             .padding(.horizontal, 16)
@@ -1170,38 +1185,19 @@ struct TripAlbumOverlay: View {
             .padding(.bottom, 6)
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 22) {
-                    VStack(spacing: 14) {
-                        PhotoBlock(tone: albumThemeColor(trip.albumThemeColorToken), height: 236, overlay: AnyView(
-                            LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.30)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        ))
-                        .frame(width: 236)
-                        .shadow(color: .black.opacity(0.20), radius: 22, y: 14)
-                        Text(trip.title)
-                            .font(DS.serif(28))
-                            .foregroundStyle(DS.ink)
-                        Text(trip.subtitle)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DS.brandDeep)
-                        Text("6 天 · Freego AI 规划 · 2026")
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(DS.ink3)
-                    }
+                VStack(alignment: .leading, spacing: 18) {
+                    TripAlbumHeader(trip: trip)
+
+                    TripWatchNeedCard(
+                        watchItems: watchItems,
+                        onWatchEnabledChange: onWatchEnabledChange,
+                        onOpenWatch: onWatch
+                    )
+
+                    SectionLabel("每日行程")
 
                     ForEach(Array(trip.days.enumerated()), id: \.offset) { index, day in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text("第 \(index + 1) 天")
-                                    .font(DS.serif(19))
-                                    .foregroundStyle(DS.ink)
-                                Text("\(day.city) · \(day.theme)")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(DS.ink3)
-                                    .lineLimit(1)
-                                Spacer()
-                            }
-                            TripStopList(stops: day.stops, onOpenStop: onOpenStop)
-                        }
+                        AlbumDayPostcardSection(index: index, day: day, onOpenStop: onOpenStop)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -1210,6 +1206,323 @@ struct TripAlbumOverlay: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DS.paper)
+    }
+}
+
+struct TripWatchNeedCard: View {
+    let watchItems: [DomainWatchItem]
+    let onWatchEnabledChange: (Bool) -> Void
+    let onOpenWatch: () -> Void
+
+    private var hasWatchItems: Bool { !watchItems.isEmpty }
+    private var isWatchEnabled: Bool { watchItems.contains { $0.isActive } }
+    private var activeItems: [DomainWatchItem] { watchItems.filter(\.isActive) }
+    private var categorySummaries: [TripWatchDisplayCategory] {
+        TripWatchDisplayCategory.allCases.filter { category in
+            activeItems.contains { category.contains($0.kind) }
+        }
+    }
+
+    private var statusText: String {
+        if !hasWatchItems {
+            return "盯盘未开启，打开后按当前行程生成项目"
+        }
+        if !isWatchEnabled {
+            return "盯盘已关闭，不会自动查价或预测"
+        }
+        let categoryText = categorySummaries.map(\.title).joined(separator: " / ")
+        return "\(categorySummaries.count) 类盯盘 · \(categoryText) · \(activeItems.count) 项"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(DS.brandDeep)
+                    .frame(width: 36, height: 36)
+                    .background(DS.brandTint.opacity(0.82))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("本次行程需求")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    Text(statusText)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                Spacer()
+            }
+
+            Toggle(isOn: Binding(
+                get: { isWatchEnabled },
+                set: { enabled in
+                    onWatchEnabledChange(enabled)
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("盯盘开关")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    Text(toggleHelpText)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                }
+            }
+            .toggleStyle(.switch)
+            .tint(DS.brand)
+            .padding(.horizontal, 12)
+            .frame(height: 56)
+            .background(DS.paper.opacity(0.74))
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(DS.hairline.opacity(0.74)))
+
+            if isWatchEnabled {
+                VStack(alignment: .leading, spacing: 11) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("当前筛选类型")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(DS.ink2)
+                        HStack(spacing: 7) {
+                            ForEach(categorySummaries) { category in
+                                WatchFilterSummaryChip(
+                                    icon: category.icon,
+                                    title: category.title,
+                                    count: activeItems.filter { category.contains($0.kind) }.count
+                                )
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("需要盯盘的项目")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(DS.ink2)
+                        ForEach(activeItems) { item in
+                            WatchNeedItemRow(item: item)
+                            if item.id != activeItems.last?.id {
+                                Divider().overlay(DS.hairline.opacity(0.5))
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .background(DS.paper.opacity(0.74))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(DS.hairline.opacity(0.7)))
+
+                Button(action: onOpenWatch) {
+                    HStack {
+                        Text("查看盯盘详情")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(DS.brandDeep)
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(DS.brandTint.opacity(0.58))
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(hasWatchItems ? "关闭后不会继续查价、预测或提醒；行程攻略不受影响。" : "回到创建行程时选择交通、住宿或门票后，可在这里开启盯盘。")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(DS.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.paper.opacity(0.58))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .padding(14)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(DS.hairline))
+    }
+
+    private var toggleHelpText: String {
+        if isWatchEnabled {
+            return "需要盯盘，按已筛选项目持续查价"
+        }
+        if hasWatchItems {
+            return "不需要盯盘，只保留攻略"
+        }
+        return "打开后识别当前行程里的交通 / 住宿 / 门票"
+    }
+}
+
+enum TripWatchDisplayCategory: String, CaseIterable, Identifiable {
+    case transportation
+    case lodging
+    case tickets
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .transportation: "交通票价"
+        case .lodging: "住宿价格"
+        case .tickets: "门票库存"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .transportation: "airplane"
+        case .lodging: "bed.double"
+        case .tickets: "ticket"
+        }
+    }
+
+    func contains(_ kind: WatchKind) -> Bool {
+        switch self {
+        case .transportation:
+            [.flight, .train, .coach, .carRental].contains(kind)
+        case .lodging:
+            kind == .lodging
+        case .tickets:
+            kind == .ticket
+        }
+    }
+}
+
+struct WatchFilterSummaryChip: View {
+    let icon: String
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .bold))
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+            Text("\(count)")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(DS.brandDeep)
+                .frame(width: 18, height: 18)
+                .background(DS.iconYellow.opacity(0.9))
+                .clipShape(Circle())
+        }
+        .foregroundStyle(DS.brandDeep)
+        .padding(.horizontal, 9)
+        .frame(height: 30)
+        .background(DS.brandTint.opacity(0.58))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(DS.brandDeep.opacity(0.12)))
+    }
+}
+
+struct WatchNeedItemRow: View {
+    let item: DomainWatchItem
+
+    private var priceText: String {
+        guard let cents = item.currentPriceCents ?? item.targetPriceCents else { return "待查价" }
+        return "¥\(cents / 100)"
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: item.kind.needIcon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DS.brandDeep)
+                .frame(width: 28, height: 28)
+                .background(DS.iconYellow.opacity(0.58))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text("\(item.kind.needTitle) · \(item.providerRef.provider)")
+                    .font(.system(size: 10.8, weight: .medium))
+                    .foregroundStyle(DS.ink3)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(priceText)
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(DS.brandDeep)
+                .lineLimit(1)
+        }
+        .frame(minHeight: 38)
+    }
+}
+
+private extension WatchKind {
+    var needTitle: String {
+        switch self {
+        case .flight: "机票"
+        case .train: "火车"
+        case .coach: "巴士"
+        case .carRental: "租车"
+        case .lodging: "住宿"
+        case .ticket: "门票"
+        }
+    }
+
+    var needIcon: String {
+        switch self {
+        case .flight: "airplane"
+        case .train: "tram"
+        case .coach: "bus"
+        case .carRental: "car"
+        case .lodging: "bed.double"
+        case .ticket: "ticket"
+        }
+    }
+}
+
+struct TripAlbumHeader: View {
+    let trip: TripNowTrip
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(albumThemeColor(trip.albumThemeColorToken).opacity(0.24))
+                .overlay(
+                    Image(systemName: "map")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(DS.brandDeep.opacity(0.72))
+                )
+                .frame(width: 68, height: 68)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(trip.title)
+                    .font(.system(size: 25, weight: .semibold))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Text(trip.subtitle)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(DS.ink2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                Text("\(trip.days.count) 天 · \(trip.days.map(\.city).joined(separator: " · "))")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DS.ink3)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(DS.hairline))
     }
 }
 
@@ -1342,15 +1655,20 @@ struct MeSidebarOverlay: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
-                    AvatarButton()
+                    FreegoAppIconMark(size: 58)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("林屿")
-                            .font(DS.serif(22))
+                        Text("Freego 旅行档案")
+                            .font(.system(size: 18.5, weight: .semibold))
                             .foregroundStyle(DS.ink)
-                        Text("8 段旅行 · 26 个收藏地点")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                        Text("攻略、盯盘和旅后邮册都在这里")
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(DS.ink3)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.80)
                     }
+                    .layoutPriority(1)
                     Spacer()
                     Button(action: onClose) {
                         Image(systemName: "xmark")
@@ -1365,20 +1683,28 @@ struct MeSidebarOverlay: View {
                 }
                 .padding(.top, 26)
                 .padding(.horizontal, 20)
-                .padding(.bottom, 22)
+                .padding(.bottom, 14)
+
+                HStack(spacing: 8) {
+                    MeProfileStat(title: "旅行", value: "8")
+                    MeProfileStat(title: "收藏", value: "26")
+                    MeProfileStat(title: "盯盘", value: "3")
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
 
                 SidebarGroup(title: "旅行") {
                     Button(action: onOpenTripLibrary) {
-                        SidebarRow(icon: "suitcase", label: "我的旅行", value: "全部")
+                        SidebarRow(icon: "suitcase", label: "我的旅行", value: "8 段")
                     }
                     .buttonStyle(.plain)
                     SidebarRow(icon: "bookmark", label: "收藏地点", value: "26")
-                    SidebarRow(icon: "photo.on.rectangle", label: "旅行专辑", value: "4")
+                    SidebarRow(icon: "photo.on.rectangle", label: "旅行邮册", value: "4 本")
                 }
 
                 SidebarGroup(title: "偏好") {
-                    SidebarRow(icon: "sparkles", label: "模型记忆", value: "已记录 1 条")
-                    SidebarRow(icon: "slider.horizontal.3", label: "旅行偏好", value: "适中")
+                    SidebarRow(icon: "sparkles", label: "模型记忆", value: "已同步")
+                    SidebarRow(icon: "slider.horizontal.3", label: "旅行偏好", value: "慢游")
                     SidebarRow(icon: "bell", label: "通知与盯盘", value: "3 项")
                     // #104 — developer mode toggle (persisted). Shows PP/TG speed on
                     // the create page and under each assistant reply.
@@ -1439,6 +1765,28 @@ struct SidebarGroup<Content: View>: View {
             .padding(.horizontal, 20)
         }
         .padding(.bottom, 18)
+    }
+}
+
+struct MeProfileStat: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(DS.ink)
+                .lineLimit(1)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DS.ink3)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 58)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(DS.hairline))
     }
 }
 
@@ -1533,7 +1881,7 @@ struct TripNowPlaceholder: View {
                             Circle().fill(DS.brand).frame(width: 7, height: 7)
                             Text("行程中")
                                 .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(DS.brand)
+                                .foregroundStyle(DS.brandDeep)
                         }
                         Text("关西の初夏")
                             .font(DS.serif(16))
@@ -1616,7 +1964,7 @@ struct GlassDockTab: View {
                 Text(title)
                     .font(.system(size: 10.5, weight: active ? .bold : .medium))
             }
-            .foregroundStyle(active ? DS.brand : DS.ink3)
+            .foregroundStyle(active ? DS.brandDeep : DS.ink3)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(.plain)
@@ -1667,7 +2015,7 @@ struct ChatDock: View {
                     Button(action: send) {
                         Image(systemName: isBusy ? "ellipsis" : "arrow.right")
                             .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(DS.brandOn)
                             .frame(width: 42, height: 42)
                             .background(DS.brand)
                             .clipShape(Circle())
@@ -1758,26 +2106,636 @@ struct IconButton: View {
     }
 }
 
+struct FreegoAppIconMark: View {
+    var size: CGFloat = 42
+    var showsBackground = true
+
+    var body: some View {
+        ZStack {
+            if showsBackground {
+                RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                    .fill(DS.iconYellow)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                            .fill(.white.opacity(0.18))
+                    )
+            }
+            BundlePNGImage(name: "freego-penguin-cutout") {
+                PenguinGlyph()
+            }
+                .padding(showsBackground ? size * 0.05 : size * 0.04)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(showsBackground ? 0.08 : 0.10), radius: size * 0.08, y: size * 0.03)
+    }
+}
+
+struct BundlePNGImage<Fallback: View>: View {
+    let name: String
+    let fallback: Fallback
+
+    init(name: String, @ViewBuilder fallback: () -> Fallback) {
+        self.name = name
+        self.fallback = fallback()
+    }
+
+    var body: some View {
+        if let image = Self.bundleImage(named: name) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+        } else {
+            fallback
+        }
+    }
+
+    private static func bundleImage(named name: String) -> UIImage? {
+        if let image = UIImage(named: name) {
+            return image
+        }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png") else {
+            return nil
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+}
+
+struct PenguinGlyph: View {
+    var monochromeColor: Color?
+
+    private var bodyColor: Color { monochromeColor ?? Color(hex: 0x191815) }
+    private var bellyColor: Color { monochromeColor.map { _ in .clear } ?? .white }
+    private var accentColor: Color { monochromeColor ?? DS.iconOrange }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                RoundedRectangle(cornerRadius: w * 0.20, style: .continuous)
+                    .fill(accentColor)
+                    .frame(width: w * 0.34, height: h * 0.48)
+                    .rotationEffect(.degrees(-8))
+                    .offset(x: -w * 0.27, y: h * 0.02)
+
+                Capsule()
+                    .fill(bodyColor)
+                    .frame(width: w * 0.58, height: h * 0.78)
+                    .offset(y: h * 0.03)
+
+                Capsule()
+                    .fill(bellyColor)
+                    .frame(width: w * 0.38, height: h * 0.58)
+                    .offset(x: w * 0.05, y: h * 0.08)
+
+                Circle()
+                    .fill(monochromeColor == nil ? .white : .clear)
+                    .frame(width: w * 0.15, height: w * 0.15)
+                    .overlay(Circle().fill(bodyColor).frame(width: w * 0.055))
+                    .offset(x: -w * 0.06, y: -h * 0.22)
+
+                Circle()
+                    .fill(monochromeColor == nil ? .white : .clear)
+                    .frame(width: w * 0.15, height: w * 0.15)
+                    .overlay(Circle().fill(bodyColor).frame(width: w * 0.055))
+                    .offset(x: w * 0.20, y: -h * 0.20)
+
+                Capsule()
+                    .fill(accentColor)
+                    .frame(width: w * 0.24, height: h * 0.14)
+                    .offset(x: w * 0.20, y: -h * 0.05)
+
+                Capsule()
+                    .fill(accentColor)
+                    .frame(width: w * 0.28, height: h * 0.13)
+                    .rotationEffect(.degrees(9))
+                    .offset(x: -w * 0.18, y: h * 0.39)
+
+                Capsule()
+                    .fill(accentColor)
+                    .frame(width: w * 0.28, height: h * 0.13)
+                    .rotationEffect(.degrees(-18))
+                    .offset(x: w * 0.20, y: h * 0.38)
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+struct FreegoPostmarkStamp: View {
+    var size: CGFloat = 82
+    var opacity: Double = 0.82
+    var rotation: Double = -7
+
+    var body: some View {
+        BundlePNGImage(name: "freego-complete-stamp") {
+            EmptyView()
+        }
+        .frame(width: size, height: size)
+        .opacity(opacity)
+        .rotationEffect(.degrees(rotation))
+    }
+}
+
+struct PostmarkWaves: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for line in 0..<3 {
+            let y = rect.minY + CGFloat(line) * rect.height * 0.30 + rect.height * 0.18
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.addCurve(
+                to: CGPoint(x: rect.maxX, y: y - rect.height * 0.05),
+                control1: CGPoint(x: rect.minX + rect.width * 0.32, y: y - rect.height * 0.20),
+                control2: CGPoint(x: rect.minX + rect.width * 0.62, y: y + rect.height * 0.20)
+            )
+        }
+        return path
+    }
+}
+
+struct DashedRouteWave: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let start = CGPoint(x: rect.minX, y: rect.midY + rect.height * 0.18)
+        let end = CGPoint(x: rect.maxX, y: rect.midY - rect.height * 0.12)
+        path.move(to: start)
+        path.addCurve(
+            to: end,
+            control1: CGPoint(x: rect.minX + rect.width * 0.30, y: rect.minY),
+            control2: CGPoint(x: rect.minX + rect.width * 0.62, y: rect.maxY)
+        )
+        return path
+    }
+}
+
+struct PostcardPhotoTile<Content: View>: View {
+    var color: Color
+    var cornerRadius: CGFloat = 16
+    let content: Content
+
+    init(color: Color, cornerRadius: CGFloat = 16, @ViewBuilder content: () -> Content = { EmptyView() }) {
+        self.color = color
+        self.cornerRadius = cornerRadius
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(color)
+            content
+        }
+    }
+}
+
+struct UpcomingTripPostcardCard: View {
+    let upcoming: HomeUpcomingTripCard
+
+    private var countdownText: String {
+        let number = upcoming.countdownNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unit = upcoming.countdownUnit.trimmingCharacters(in: .whitespacesAndNewlines)
+        if number.isEmpty { return "节奏待确认" }
+        if unit.contains("后") { return "\(number)\(unit)出发" }
+        return "\(number)\(unit)行程"
+    }
+
+    private var destinationText: String {
+        let knownDestinations = ["大阪", "京都", "奈良"].filter { destination in
+            upcoming.title.contains(destination) || upcoming.subtitle.contains(destination)
+        }
+        if !knownDestinations.isEmpty {
+            return knownDestinations.joined(separator: " · ")
+        }
+        if upcoming.title.contains("关西") {
+            return "大阪 · 京都 · 奈良"
+        }
+
+        let cleanedSegments = upcoming.subtitle
+            .components(separatedBy: "·")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { segment in
+                !segment.isEmpty && !segment.contains("出发") && !segment.contains("慢游") && !segment.contains("天")
+            }
+        return cleanedSegments.isEmpty ? upcoming.subtitle : cleanedSegments.joined(separator: " · ")
+    }
+
+    private var routeSummaryText: String {
+        let titleKey = upcoming.title.replacingOccurrences(of: " ", with: "")
+        let destinationKey = destinationText.replacingOccurrences(of: " ", with: "")
+        if !destinationKey.isEmpty, titleKey == destinationKey {
+            return "上海 → 关西"
+        }
+        return destinationText
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            UpcomingRoutePreview()
+                .frame(height: 122)
+                .padding(13)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(upcoming.title)
+                            .font(DS.serif(25))
+                            .foregroundStyle(DS.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                        Text(upcoming.subtitle)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DS.ink2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    Spacer(minLength: 14)
+                    Text("继续规划")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.brandOn)
+                        .padding(.horizontal, 16)
+                        .frame(height: 38)
+                        .background(DS.brand)
+                        .clipShape(Capsule())
+                }
+
+                HStack(spacing: 8) {
+                    HomeInfoPill(icon: "calendar.badge.clock", title: countdownText, tint: DS.brand)
+                    HomeInfoPill(icon: "mappin.and.ellipse", title: routeSummaryText, tint: DS.routeBlue)
+                }
+
+                HomeWatchBrief(
+                    title: upcoming.watchTitle,
+                    subtitle: upcoming.watchSubtitle
+                )
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
+        }
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(DS.hairline))
+        .shadow(color: .black.opacity(0.08), radius: 18, y: 12)
+    }
+}
+
+struct HomeInfoPill: View {
+    let icon: String
+    let title: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DS.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.74)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .background(tint.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+}
+
+struct HomeWatchBrief: View {
+    let title: String
+    let subtitle: String
+
+    private var displayTitle: String {
+        title == "暂无盯盘" ? "路线与票价提醒" : title
+    }
+
+    private var displaySubtitle: String {
+        subtitle == "—" ? "出发前自动整理需要关注的变化" : subtitle
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bell.badge")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DS.ochre)
+                .frame(width: 30, height: 30)
+                .background(DS.ochre.opacity(0.12))
+                .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(displayTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Text(displaySubtitle)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                Spacer()
+            }
+        .padding(10)
+        .background(DS.paper.opacity(0.78))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(DS.hairline.opacity(0.72)))
+        }
+}
+
+struct UpcomingRoutePreview: View {
+    var showsEndMarker = true
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(hex: 0xF8F2D4),
+                                Color(hex: 0xF2F7EC),
+                                Color(hex: 0xE8F2F3)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(DS.ochre.opacity(0.18)))
+
+                MapGuideLines()
+                    .stroke(DS.ochre.opacity(0.15), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [5, 8]))
+                    .padding(14)
+
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(DS.sage.opacity(0.22))
+                    .frame(width: width * 0.25, height: height * 0.42)
+                    .rotationEffect(.degrees(-7))
+                    .offset(x: -width * 0.25, y: height * 0.10)
+
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(DS.routeBlueTint.opacity(0.72))
+                    .frame(width: width * 0.22, height: height * 0.36)
+                    .rotationEffect(.degrees(5))
+                    .offset(x: width * 0.27, y: -height * 0.08)
+
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(DS.iconOrange.opacity(0.18))
+                    .frame(width: width * 0.16, height: height * 0.28)
+                    .rotationEffect(.degrees(-3))
+                    .offset(x: width * 0.05, y: height * 0.25)
+
+                MapRouteCurve()
+                    .stroke(DS.routeBlue.opacity(0.92), style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [8, 8]))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: DS.routeBlue.opacity(0.38), radius: 4, y: 2)
+                    .rotationEffect(.degrees(-12))
+                    .position(x: width * 0.50, y: height * 0.45)
+
+                RouteCityMarker(title: "上海", systemName: "location.north.fill", color: DS.brand)
+                    .position(x: width * 0.16, y: height * 0.68)
+
+                if showsEndMarker {
+                    RouteCityMarker(title: "关西", systemName: "mappin.circle.fill", color: DS.terra)
+                        .position(x: width * 0.84, y: height * 0.30)
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+struct MapGuideLines: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for index in 0..<3 {
+            let y = rect.minY + rect.height * (0.24 + CGFloat(index) * 0.24)
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.addCurve(
+                to: CGPoint(x: rect.maxX, y: y - rect.height * 0.04),
+                control1: CGPoint(x: rect.minX + rect.width * 0.28, y: y + rect.height * 0.10),
+                control2: CGPoint(x: rect.minX + rect.width * 0.62, y: y - rect.height * 0.10)
+            )
+        }
+
+        for index in 0..<4 {
+            let x = rect.minX + rect.width * (0.16 + CGFloat(index) * 0.22)
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addCurve(
+                to: CGPoint(x: x + rect.width * 0.05, y: rect.maxY),
+                control1: CGPoint(x: x - rect.width * 0.07, y: rect.minY + rect.height * 0.32),
+                control2: CGPoint(x: x + rect.width * 0.08, y: rect.minY + rect.height * 0.66)
+            )
+        }
+        return path
+    }
+}
+
+struct MapRouteCurve: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.08, y: rect.minY + rect.height * 0.70))
+        path.addCurve(
+            to: CGPoint(x: rect.minX + rect.width * 0.92, y: rect.minY + rect.height * 0.28),
+            control1: CGPoint(x: rect.minX + rect.width * 0.28, y: rect.minY + rect.height * 0.35),
+            control2: CGPoint(x: rect.minX + rect.width * 0.56, y: rect.minY + rect.height * 0.86)
+        )
+        return path
+    }
+}
+
+struct RouteCityMarker: View {
+    let title: String
+    let systemName: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemName)
+                .font(.system(size: 8.5, weight: .bold))
+            Text(title)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .lineLimit(1)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 8)
+        .frame(height: 23)
+        .background(.white.opacity(0.90))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.72)))
+        .shadow(color: color.opacity(0.15), radius: 8, y: 4)
+    }
+}
+
+struct RoutePinLabel: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .foregroundStyle(DS.brandDeep)
+            .frame(width: 26, height: 26)
+            .background(.white)
+            .clipShape(Circle())
+            .shadow(color: DS.ochre.opacity(0.18), radius: 6, y: 3)
+    }
+}
+
+struct TripAlbumPostcard: View {
+    let trip: TripNowTrip
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(DS.card)
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(DS.hairline))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(DS.iconYellowSoft)
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.ochre.opacity(0.28)))
+                .padding(13)
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let height = geo.size.height
+                let splitX = width * 0.63
+
+                Rectangle()
+                    .fill(DS.ochre.opacity(0.25))
+                    .frame(width: 1, height: height * 0.70)
+                    .position(x: splitX, y: height * 0.50)
+
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 13) {
+                        HStack(spacing: 12) {
+                            PostcardPhotoTile(color: DS.routeBlueTint) {
+                                FreegoAppIconMark(size: 48)
+                            }
+                            .frame(width: width * 0.23, height: height * 0.25)
+                            PostcardPhotoTile(color: DS.iconOrange.opacity(0.25))
+                                .frame(width: width * 0.17, height: height * 0.25)
+                            PostcardPhotoTile(color: DS.sage.opacity(0.30), cornerRadius: 15)
+                                .frame(width: width * 0.07, height: height * 0.25)
+                        }
+                        Spacer(minLength: 0)
+                        Text("KANSAI  EARLY  SUMMER")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .tracking(1.5)
+                            .foregroundStyle(DS.ink3)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(trip.title)
+                                .font(DS.serif(25))
+                                .foregroundStyle(DS.ink)
+                                .lineLimit(1)
+                            Text(trip.subtitle)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(DS.brandDeep)
+                                .lineLimit(1)
+                            Text("\(trip.days.count) DAYS · FREEGO")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(DS.ink3)
+                        }
+                    }
+                    .frame(width: width * 0.57, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Spacer()
+                            FreegoPostmarkStamp(size: 66)
+                        }
+                        Text("FREEGO")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(DS.stampRed)
+                        Text("TRIP COMPLETED")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(DS.stampRed)
+                        Spacer(minLength: 0)
+                        VStack(spacing: 11) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Rectangle()
+                                    .fill(DS.ochre.opacity(0.32))
+                                    .frame(height: 1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 32)
+
+                DashedRouteWave()
+                    .stroke(DS.routeBlue, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [7, 9]))
+                    .frame(width: width * 0.74, height: height * 0.21)
+                    .position(x: width * 0.44, y: height * 0.48)
+
+                Circle()
+                    .fill(DS.routeBlue)
+                    .frame(width: 13, height: 13)
+                    .position(x: width * 0.09, y: height * 0.50)
+                Circle()
+                    .fill(DS.routeBlue)
+                    .frame(width: 13, height: 13)
+                    .position(x: width * 0.85, y: height * 0.42)
+            }
+            .padding(13)
+        }
+        .aspectRatio(4.0 / 3.0, contentMode: .fit)
+    }
+}
+
+struct AlbumDayPostcardSection: View {
+    let index: Int
+    let day: TripNowDay
+    let onOpenStop: (TripNowStop) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Day \(index + 1) · \(day.city)")
+                        .font(DS.serif(17))
+                        .foregroundStyle(DS.ink)
+                    Text(day.theme)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+
+            TripStopList(stops: day.stops, onOpenStop: onOpenStop)
+        }
+        .padding(12)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.hairline))
+    }
+}
+
 struct AvatarButton: View {
     var showsName = false
 
     var body: some View {
         HStack(spacing: 9) {
-            ZStack {
-                PhotoBlock(tone: DS.sage, height: 42)
-                    .frame(width: 42)
-                    .clipShape(Circle())
-                Text("林")
-                    .font(DS.serif(18))
-                    .foregroundStyle(DS.brandDeep)
+            if showsName {
+                FreegoAppIconMark(size: 44, showsBackground: false)
+            } else {
+                FreegoAppIconMark(size: 44, showsBackground: false)
             }
             if showsName {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("我的")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(DS.ink3)
-                    Text("林屿")
-                        .font(.system(size: 14, weight: .semibold))
+                    Text("Freego")
+                        .font(.custom("GillSans-SemiBold", size: 24))
                         .foregroundStyle(DS.ink)
                 }
             }
@@ -1811,6 +2769,7 @@ struct Badge: View {
     let title: String
     var color: Color = DS.brand
     var inverted = false
+    var onColor: Color = .white
     var icon: String?
 
     var body: some View {
@@ -1821,7 +2780,7 @@ struct Badge: View {
             Text(title)
                 .font(.system(size: 11, weight: .bold))
         }
-        .foregroundStyle(inverted ? .white : color)
+        .foregroundStyle(inverted ? onColor : color)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(inverted ? color : color.opacity(0.12))
@@ -1851,6 +2810,84 @@ struct PhotoBlock: View {
         }
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+struct DestinationCoverPhoto: View {
+    var assetName = "freego-trip-cover-default"
+    var height: CGFloat
+    var overlay: AnyView?
+
+    var body: some View {
+        ZStack {
+            if let image = UIImage(named: assetName) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .clipped()
+            } else {
+                SimpleDestinationPhotoFallback()
+            }
+
+            if let overlay {
+                overlay
+            }
+        }
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+struct SimpleDestinationPhotoFallback: View {
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(hex: 0xDDECF0),
+                        Color(hex: 0xF3E7CC)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height * 0.58))
+                    path.addCurve(
+                        to: CGPoint(x: width, y: height * 0.50),
+                        control1: CGPoint(x: width * 0.22, y: height * 0.44),
+                        control2: CGPoint(x: width * 0.58, y: height * 0.64)
+                    )
+                    path.addLine(to: CGPoint(x: width, y: height))
+                    path.addLine(to: CGPoint(x: 0, y: height))
+                    path.closeSubpath()
+                }
+                .fill(Color(hex: 0xD7E2D2))
+
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height * 0.74))
+                    path.addCurve(
+                        to: CGPoint(x: width, y: height * 0.70),
+                        control1: CGPoint(x: width * 0.30, y: height * 0.82),
+                        control2: CGPoint(x: width * 0.62, y: height * 0.59)
+                    )
+                    path.addLine(to: CGPoint(x: width, y: height))
+                    path.addLine(to: CGPoint(x: 0, y: height))
+                    path.closeSubpath()
+                }
+                .fill(Color(hex: 0xBFD7DD).opacity(0.82))
+
+                Circle()
+                    .fill(Color.white.opacity(0.72))
+                    .frame(width: width * 0.18)
+                    .offset(x: width * 0.28, y: -height * 0.25)
+            }
+        }
     }
 }
 
@@ -1887,7 +2924,7 @@ struct PrimaryButton: View {
             Image(systemName: icon)
         }
         .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(DS.brandOn)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .background(DS.brand)
@@ -1905,6 +2942,25 @@ struct HomeScreen: View {
     var onOpenAllTrips: () -> Void = {}
     var onDeleteTrip: (String) -> Void = { _ in }
 
+    private var visibleTrips: [HomeTripSummary] {
+        guard let upcoming = content.upcoming else { return content.trips }
+        return content.trips.filter { trip in
+            !(trip.title == upcoming.title && trip.subtitle == upcoming.subtitle)
+        }
+    }
+
+    private var completedPreviewTrip: HomeTripSummary {
+        HomeTripSummary(
+            id: "home-completed-postcard-preview",
+            title: "济州岛4日游",
+            subtitle: "04.08 至 04.11",
+            note: "4天3晚 · 35个地点",
+            badge: "已完成",
+            tone: .sand,
+            badgeTone: .sand
+        )
+    }
+
     var body: some View {
         PrototypeShell {
             ScrollView(showsIndicators: false) {
@@ -1919,107 +2975,62 @@ struct HomeScreen: View {
                     }
                     .padding(.top, 8)
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(content.dateWeatherText)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DS.ink3)
+                    VStack(alignment: .leading, spacing: 7) {
                         Text(content.greeting)
-                            .font(DS.serif(31))
+                            .font(.system(size: 28, weight: .semibold, design: .serif))
                             .foregroundStyle(DS.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.86)
                     }
 
-                    // #99: 即将出发 only renders when there is a real upcoming trip.
                     if let upcoming = content.upcoming {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionLabel("即将出发")
-                            Button(action: onOpenAlbum) {
-                                VStack(spacing: 0) {
-                                    PhotoBlock(tone: albumThemeColor(upcoming.themeColorToken), height: 188, overlay: AnyView(
-                                        ZStack(alignment: .bottomLeading) {
-                                            LinearGradient(colors: [.clear, .black.opacity(0.52)], startPoint: .top, endPoint: .bottom)
-                                            VStack(alignment: .leading, spacing: 5) {
-                                                Badge(title: upcoming.badgeTitle, color: .black.opacity(0.5), inverted: true, icon: "gauge.with.dots.needle.bottom.50percent")
-                                                    .padding(.bottom, 62)
-                                                HStack(alignment: .bottom) {
-                                                    VStack(alignment: .leading, spacing: 3) {
-                                                        Text(upcoming.title)
-                                                            .font(DS.serif(24))
-                                                        Text(upcoming.subtitle)
-                                                            .font(.system(size: 13, weight: .medium))
-                                                    }
-                                                    Spacer()
-                                                    VStack(spacing: 0) {
-                                                        Text(upcoming.countdownNumber).font(.system(size: 30, weight: .bold))
-                                                        Text(upcoming.countdownUnit).font(.system(size: 11, weight: .medium))
-                                                    }
-                                                }
-                                            }
-                                            .foregroundStyle(.white)
-                                            .padding(16)
-                                        }
-                                    ))
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "chart.line.downtrend.xyaxis")
-                                            .foregroundStyle(DS.brandDeep)
-                                            .frame(width: 34, height: 34)
-                                            .background(DS.brandTint)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(upcoming.watchTitle)
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(DS.ink)
-                                            Text(upcoming.watchSubtitle)
-                                                .font(.system(size: 12, weight: .medium))
-                                                .foregroundStyle(DS.ink3)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .foregroundStyle(DS.ink3)
-                                    }
-                                    .padding(14)
-                                    .background(DS.card)
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 24).stroke(DS.hairline))
-                                .shadow(color: .black.opacity(0.08), radius: 18, y: 12)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    HStack {
-                        SectionLabel("我的旅行")
-                        Spacer()
-                        Button(action: onOpenAllTrips) {
-                            HStack(spacing: 4) {
-                                Text(content.tripCountText)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .bold))
-                            }
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DS.brandDeep)
+                        Button(action: onOpenAlbum) {
+                            UpcomingTripPostcardCard(upcoming: upcoming)
                         }
                         .buttonStyle(.plain)
                     }
 
-                    VStack(spacing: 12) {
-                        ForEach(content.trips) { trip in
-                            SwipeDeleteRow(
-                                onOpen: {
-                                    onOpenTrip(trip.id)
-                                },
-                                onDelete: {
-                                    onDeleteTrip(trip.id)
+                    HomeTripPostcardCard(trip: completedPreviewTrip)
+
+                    if !visibleTrips.isEmpty {
+                        HStack {
+                            SectionLabel("我的旅行")
+                            Spacer()
+                            Button(action: onOpenAllTrips) {
+                                HStack(spacing: 4) {
+                                    Text(content.tripCountText)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .bold))
                                 }
-                            ) {
-                                TripRow(
-                                    title: trip.title,
-                                    subtitle: trip.subtitle,
-                                    note: trip.note,
-                                    badge: trip.badge,
-                                    tone: stopToneColor(trip.tone),
-                                    badgeColor: stopToneColor(trip.badgeTone)
-                                )
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DS.brandDeep)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        VStack(spacing: 12) {
+                            ForEach(visibleTrips) { trip in
+                                SwipeDeleteRow(
+                                    onOpen: {
+                                        onOpenTrip(trip.id)
+                                    },
+                                    onDelete: {
+                                        onDeleteTrip(trip.id)
+                                    }
+                                ) {
+                                    if trip.badge == "已完成" {
+                                        HomeTripPostcardCard(trip: trip)
+                                    } else {
+                                        TripRow(
+                                            title: trip.title,
+                                            subtitle: trip.subtitle,
+                                            note: trip.note,
+                                            badge: trip.badge,
+                                            tone: stopToneColor(trip.tone),
+                                            badgeColor: stopToneColor(trip.badgeTone)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2027,6 +3038,94 @@ struct HomeScreen: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, CGFloat(InteractionPrototypeContent.floatingLayerClearance))
             }
+        }
+    }
+}
+
+struct HomeTripPostcardCard: View {
+    let trip: HomeTripSummary
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                UpcomingRoutePreview(showsEndMarker: false)
+                    .frame(height: 122)
+                    .padding(13)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(trip.title)
+                                .font(DS.serif(25))
+                                .foregroundStyle(DS.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.80)
+                            Text(trip.subtitle)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(DS.ink2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                        Spacer(minLength: 14)
+                        Text("查看邮册")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DS.brandOn)
+                            .padding(.horizontal, 16)
+                            .frame(height: 38)
+                            .background(DS.brand)
+                            .clipShape(Capsule())
+                    }
+
+                    HStack(spacing: 8) {
+                        HomeInfoPill(icon: "calendar.badge.clock", title: trip.note, tint: DS.brand)
+                        HomeInfoPill(icon: "mappin.and.ellipse", title: "已收进邮册", tint: DS.routeBlue)
+                    }
+
+                    HomeWatchBrief(
+                        title: "旅后明信片",
+                        subtitle: "行程结束后自动盖章归档"
+                    )
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
+            }
+
+            FreegoPostmarkStamp(size: 118, opacity: 1, rotation: 0)
+                .padding(.top, 14)
+                .padding(.trailing, 12)
+        }
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(DS.hairline))
+        .shadow(color: .black.opacity(0.08), radius: 18, y: 12)
+    }
+}
+
+struct HomeParticipantStack: View {
+    var body: some View {
+        HStack(spacing: -8) {
+            Circle()
+                .fill(.white.opacity(0.82))
+                .frame(width: 34, height: 34)
+                .overlay(
+                    FreegoAppIconMark(size: 27, showsBackground: false)
+                )
+            Circle()
+                .fill(DS.routeBlueTint.opacity(0.72))
+                .frame(width: 34, height: 34)
+                .overlay(
+                    Image(systemName: "mountain.2")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DS.routeBlue.opacity(0.70))
+                )
+            Circle()
+                .fill(.white.opacity(0.86))
+                .frame(width: 34, height: 34)
+                .overlay(
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(DS.ink2)
+                )
         }
     }
 }
@@ -2235,15 +3334,32 @@ struct TripRow: View {
     let badge: String
     let tone: Color
     let badgeColor: Color
+    private var isCompleted: Bool {
+        badge == "已完成" || badge.lowercased() == "finished"
+    }
 
     var body: some View {
         HStack(spacing: 13) {
-            PhotoBlock(tone: tone, height: 64, label: "cover")
-                .frame(width: 64)
+            ZStack {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(isCompleted ? DS.iconYellowSoft : tone.opacity(0.42))
+                if isCompleted {
+                    DashedRouteWave()
+                        .stroke(DS.routeBlue, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [4, 6]))
+                        .padding(10)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DS.ink2.opacity(0.48))
+                }
+            }
+            .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(DS.serif(17))
                     .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                 Text(subtitle)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(DS.ink3)
@@ -2253,7 +3369,11 @@ struct TripRow: View {
                     .foregroundStyle(DS.ink3)
             }
             Spacer()
-            Badge(title: badge, color: badgeColor)
+            if isCompleted {
+                FreegoPostmarkStamp(size: 48, opacity: 0.72)
+            } else {
+                Badge(title: badge, color: badgeColor)
+            }
         }
         .padding(10)
         .background(DS.card)
@@ -2279,6 +3399,12 @@ struct CreateScreen: View {
     private static let transportIcons = ["飞机": "airplane", "轨道": "tram", "水路": "sailboat", "公路": "car", "推荐": "sparkles"]
     private static let stayIcons = ["酒店": "bed.double", "民宿": "house", "推荐": "sparkles"]
     private let budgets = ["穷游", "舒适", "品质"]
+
+    private static func shortDate(_ date: String) -> String {
+        let parts = date.split(separator: "-")
+        guard parts.count == 3 else { return date }
+        return "\(parts[1]).\(parts[2])"
+    }
 
     var body: some View {
         PrototypeShell {
@@ -2398,7 +3524,7 @@ struct CreateScreen: View {
                 Button { mode = option } label: {
                     Text(option == .quick ? "快速模式" : "深度搜索")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(active ? .white : DS.ink2)
+                        .foregroundStyle(active ? DS.brandOn : DS.ink2)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(active ? DS.brand : Color.clear)
@@ -2430,14 +3556,20 @@ struct CreateScreen: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DS.ink3)
                     HStack(spacing: 8) {
-                        Text(form.startDate)
+                        Text(Self.shortDate(form.startDate))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(DS.ink3)
-                        Text(form.endDate)
+                        Text(Self.shortDate(form.endDate))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Text("· \(form.tripDayCount) 天")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(DS.brandDeep)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(DS.ink)
@@ -2583,7 +3715,7 @@ struct DateRangePickerSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DS.brand)
+                        .foregroundStyle(DS.brandDeep)
                 }
             }
         }
@@ -2754,7 +3886,7 @@ struct LocationScopeToggle: View {
                 } label: {
                     Text(scope.title)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(selection == scope ? .white : DS.ink2)
+                        .foregroundStyle(selection == scope ? DS.brandOn : DS.ink2)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(selection == scope ? DS.brand : Color.clear)
@@ -3214,7 +4346,7 @@ struct PlanStopView: View {
                         .buttonStyle(.plain)
                     } else if stop.isWatched {
                         Image(systemName: "gauge.with.dots.needle.bottom.50percent")
-                            .foregroundStyle(DS.brand)
+                            .foregroundStyle(DS.brandDeep)
                     }
                 }
                 .padding(11)
@@ -3495,7 +4627,7 @@ struct DecisionOption: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if option.recommended {
-                Badge(title: "推荐", color: DS.brand, inverted: true, icon: "sparkles")
+                Badge(title: "推荐", color: DS.brand, inverted: true, onColor: DS.brandOn, icon: "sparkles")
                     .offset(y: -4)
             }
             HStack(alignment: .firstTextBaseline) {
@@ -3567,7 +4699,7 @@ struct JournalStopView: View {
                     if stop.done {
                         Image(systemName: "checkmark")
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(DS.brandOn)
                     }
                 }
                 .frame(width: 28, height: 28)
@@ -3971,7 +5103,7 @@ struct WatchScreen: View {
             HStack(spacing: 13) {
                 Image(systemName: "chart.line.downtrend.xyaxis")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DS.brandOn)
                     .frame(width: 42, height: 42)
                     .background(.white.opacity(0.20))
                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
@@ -3989,7 +5121,7 @@ struct WatchScreen: View {
                     Label(refreshCooldownRemaining > 0 ? "\(refreshCooldownRemaining)s" : "更新", systemImage: "arrow.clockwise")
                         .font(.system(size: 12, weight: .bold))
                         .labelStyle(.titleAndIcon)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DS.brandOn)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .background(.white.opacity(refreshCooldownRemaining > 0 ? 0.16 : 0.24))
@@ -3999,7 +5131,7 @@ struct WatchScreen: View {
                 .disabled(refreshCooldownRemaining > 0)
                 .accessibilityLabel(refreshCooldownRemaining > 0 ? "更新冷却中，还剩 \(refreshCooldownRemaining) 秒" : "更新盯盘价格")
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(DS.brandOn)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .background(DS.brand)
@@ -4434,7 +5566,7 @@ struct WatchAddSheet: View {
                 } label: {
                     Text("开启盯盘")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(selected.isEmpty ? .white : DS.brandOn)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
                         .background(selected.isEmpty ? DS.ink3 : DS.brand)
@@ -4691,7 +5823,7 @@ struct PriceTrendChart: View {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "M/d\nHH:mm"
+        formatter.dateFormat = "M/d HH:mm"
         return formatter
     }
 
@@ -4928,7 +6060,7 @@ struct ConversationPage: View {
                     } label: {
                         Image(systemName: session.isBusy ? "stop.fill" : "arrow.up")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(session.isBusy ? .white : DS.brandOn)
                             .frame(width: 40, height: 40)
                             .background(session.isBusy ? DS.ink2 : DS.brand)
                             .clipShape(Circle())
@@ -4989,7 +6121,7 @@ struct ConversationBubble: View {
                 if message.role == .user {
                     Text(message.text.isEmpty ? "…" : message.text)
                         .font(.system(size: 15))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DS.brandOn)
                 } else {
                     if !message.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         AssistantThinkingDisclosure(
@@ -5071,7 +6203,7 @@ struct ConversationSessionSidebarOverlay: View {
                             .font(.system(size: 14.5, weight: .semibold))
                         Spacer()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DS.brandOn)
                     .padding(14)
                     .background(DS.brand)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

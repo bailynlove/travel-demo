@@ -66,6 +66,42 @@ final class ProductSwiftDataTests: XCTestCase {
         XCTAssertNotEqual(itemsForFirst.map(\.id), itemsForSecond.map(\.id))
     }
 
+    func testProductStoreCanToggleTripWatchItemsActiveState() throws {
+        let repository = try SwiftDataTripRepository(inMemory: true)
+        let store = ProductStore(repository: repository, seedOnEmpty: false)
+        let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["大阪", "京都"], startDate: "2026-06-24"))
+        _ = store.ingest(output)
+        let plan = WatchPlanBuilder().confirm(
+            WatchPlanBuilder().enableWatch(for: output.trip, categories: [.transportation, .lodging, .tickets])
+        )
+        for item in plan.items {
+            try repository.saveWatchItem(item, tripID: output.trip.id)
+        }
+
+        store.setWatchItemsActive(forTripID: output.trip.id, enabled: false)
+
+        XCTAssertTrue(store.watchItems(forTripID: output.trip.id).allSatisfy { !$0.isActive })
+
+        store.setWatchItemsActive(forTripID: output.trip.id, enabled: true)
+
+        XCTAssertTrue(store.watchItems(forTripID: output.trip.id).allSatisfy(\.isActive))
+    }
+
+    func testProductStoreCreatesWatchItemsWhenEnablingTripWithoutExistingWatchItems() throws {
+        let repository = try SwiftDataTripRepository(inMemory: true)
+        let store = ProductStore(repository: repository, seedOnEmpty: false)
+        let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["大阪", "京都"], startDate: "2026-06-24"))
+        _ = store.ingest(output)
+
+        XCTAssertTrue(store.watchItems(forTripID: output.trip.id).isEmpty)
+
+        store.setWatchItemsActive(forTripID: output.trip.id, enabled: true)
+
+        let items = store.watchItems(forTripID: output.trip.id)
+        XCTAssertEqual(items.map(\.kind), [.flight, .lodging, .ticket])
+        XCTAssertTrue(items.allSatisfy(\.isActive))
+    }
+
     func testRepositorySavesAndLoadsTripRoundTrip() throws {
         let repo = try SwiftDataTripRepository(inMemory: true)
         let trip = sampleTrip()

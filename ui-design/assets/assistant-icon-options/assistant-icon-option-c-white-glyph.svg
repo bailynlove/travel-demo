@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Freego assistant penguin icon option C">
+  <defs>
+    <filter id="softShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#14382A" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <circle cx="256" cy="256" r="226" fill="#3F8066"/>
+  <g filter="url(#softShadow)">
+    <path d="M185 281c-23 20-36 53-30 78 5 19 23 24 38 10 18-17 27-55 21-83-3-15-14-15-29-5Z" fill="#FFFDF8"/>
+    <path d="M191 183c0-60 35-94 70-94s70 34 70 94v154c0 58-36 91-70 91s-70-33-70-91V183Z" fill="#FFFDF8"/>
+    <path d="M217 194c0-33 18-53 43-53s45 20 45 53v126c0 42-23 67-45 67s-43-25-43-67V194Z" fill="#3F8066" opacity="0.10"/>
+    <circle cx="232" cy="190" r="12" fill="#3F8066"/>
+    <circle cx="288" cy="190" r="12" fill="#3F8066"/>
+    <ellipse cx="260" cy="226" rx="25" ry="13" fill="#FF8A00"/>
+    <ellipse cx="217" cy="399" rx="31" ry="18" fill="#FFFDF8" transform="rotate(13 217 399)"/>
+    <ellipse cx="301" cy="399" rx="31" ry="18" fill="#FFFDF8" transform="rotate(-17 301 399)"/>
+    <circle cx="342" cy="301" r="48" fill="none" stroke="#FFFDF8" stroke-width="22"/>
+    <path d="M375 334 419 378" fill="none" stroke="#FFFDF8" stroke-width="24" stroke-linecap="round"/>
+    <path d="M326 275c12 9 19 24 20 43" fill="none" stroke="#FFFDF8" stroke-width="20" stroke-linecap="round"/>
+  </g>
+</svg>

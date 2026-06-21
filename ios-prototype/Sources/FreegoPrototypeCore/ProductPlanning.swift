@@ -401,6 +401,7 @@ public final class ProductStore {
     public private(set) var trips: [DomainTrip] = []
     public private(set) var currentTripID: String?
     public private(set) var currentProjection: TripNowTrip
+    public private(set) var watchItemsRevision: Int = 0
 
     private let repository: SwiftDataTripRepository
     private let albumToken: TripAlbumThemeColorToken
@@ -480,6 +481,36 @@ public final class ProductStore {
 
     public func watchItems(forTripID id: String) -> [DomainWatchItem] {
         (try? repository.watchItems(tripID: id)) ?? []
+    }
+
+    public func setWatchItemsActive(forTripID id: String, enabled: Bool) {
+        let existingItems = (try? repository.watchItems(tripID: id)) ?? []
+        if existingItems.isEmpty && enabled, let trip = try? repository.loadTrip(id: id) {
+            let draft = WatchPlanBuilder().enableWatch(for: trip, categories: Self.watchCategories(for: trip))
+            let plan = WatchPlanBuilder().confirm(draft)
+            for item in plan.items {
+                try? repository.saveWatchItem(item, tripID: id)
+            }
+        } else if !existingItems.isEmpty {
+            try? repository.setWatchItemsActive(tripID: id, enabled: enabled)
+        }
+        watchItemsRevision += 1
+        refresh()
+    }
+
+    private static func watchCategories(for trip: DomainTrip) -> [WatchCategory] {
+        var categories: [WatchCategory] = []
+        if !trip.origin.isEmpty && !trip.destinations.isEmpty {
+            categories.append(.transportation)
+        }
+        let stops = trip.days.flatMap(\.stops)
+        if stops.contains(where: { $0.kind == .lodging }) {
+            categories.append(.lodging)
+        }
+        if stops.contains(where: { $0.kind == .attraction && $0.budgetCents != nil }) {
+            categories.append(.tickets)
+        }
+        return categories.isEmpty ? [.transportation] : categories
     }
 
     public func selectTrip(id: String) {

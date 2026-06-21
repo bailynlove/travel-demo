@@ -38,7 +38,7 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertEqual(state.floatingDockPresentation.contentTransition, .switchInPlace)
     }
 
-    func testFloatingChromeStaysInFrontForAlbumButIsCoveredByTripNowAndSidebar() {
+    func testFloatingChromeIsCoveredByFullScreenOverlays() {
         var state = InteractionShellState()
 
         XCTAssertEqual(state.floatingChromePresentation, .foregroundChromeVisible)
@@ -48,7 +48,7 @@ final class InteractionShellTests: XCTestCase {
 
         state.closeTripNow()
         state.openTripAlbumFromHome()
-        XCTAssertEqual(state.floatingChromePresentation, .foregroundChromeVisible)
+        XCTAssertEqual(state.floatingChromePresentation, .tripAlbumTakesOver)
 
         state.closeTripAlbum()
         state.openMeSidebar()
