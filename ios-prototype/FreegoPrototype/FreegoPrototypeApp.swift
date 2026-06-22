@@ -142,7 +142,7 @@ struct PrototypeRoot: View {
     }
 
     private func openChat() -> ConversationSession {
-        let session = conversationStore.resumeLatestOrCreate()
+        let session = conversationStore.openAssistantEntrySession()
         isConversationPresented = true
         return session
     }
@@ -244,6 +244,19 @@ struct PrototypeRoot: View {
         }
     }
 
+    private func openAlbumWatchDetail() {
+        guard let tripID = activeAlbumTripID else { return }
+        syncWatchRuntimeFromProductStore()
+        guard let planID = WatchPlanSelection().planID(forTripID: tripID, in: watchRuntime.plans) else { return }
+        watchRuntime.openPlan(id: planID)
+        shellState.openWatchPlanDetailFromTripAlbum(planID: planID)
+    }
+
+    private func closeAlbumWatchDetail() {
+        watchRuntime.closePlan()
+        shellState.closeWatchPlanDetail()
+    }
+
     private let playerExpansionAnimation = Animation.interpolatingSpring(stiffness: 230, damping: 27)
     private let overlayFollowUpDelay: TimeInterval = 0.28
     private var tripAlbumOverlayZIndex: Double {
@@ -337,14 +350,32 @@ struct PrototypeRoot: View {
                         }
                     },
                     onWatch: {
-                        shellState.activeView = .watch
-                        _ = shellState.closeTripAlbum()
-                        presentedAlbumTrip = nil
-                        presentedAlbumTripID = nil
+                        openAlbumWatchDetail()
                     }
                 )
                 .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(tripAlbumOverlayZIndex)
+            }
+
+            if shellState.selectedWatchPlanDetailID != nil {
+                WatchScreen(
+                    route: .constant(.watch),
+                    runtime: $watchRuntime,
+                    productStore: $productStore,
+                    onCloseSelectedPlan: {
+                        closeAlbumWatchDetail()
+                    }
+                ) {}
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .gesture(
+                    DragGesture(minimumDistance: 20)
+                        .onEnded { value in
+                            let horizontal = value.translation.width
+                            guard abs(horizontal) > 80, abs(horizontal) > abs(value.translation.height) * 1.2 else { return }
+                            closeAlbumWatchDetail()
+                        }
+                )
+                .zIndex(tripAlbumOverlayZIndex + 1)
             }
 
             if let stop = shellState.selectedPlaceDetail(in: currentTrip) {
@@ -5320,6 +5351,7 @@ struct WatchScreen: View {
     @Binding var route: TravelAppRoute
     @Binding var runtime: WatchRuntimeState
     @Binding var productStore: ProductStore
+    var onCloseSelectedPlan: (() -> Void)?
     var onOpenMe: () -> Void = {}
     @State private var selectedItem: WatchContentItem?
     @State private var isShowingAddWatch = false
@@ -5464,7 +5496,11 @@ struct WatchScreen: View {
             HStack {
                 if showsBack {
                     Button {
-                        runtime.closePlan()
+                        if let onCloseSelectedPlan {
+                            onCloseSelectedPlan()
+                        } else {
+                            runtime.closePlan()
+                        }
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 17, weight: .bold))

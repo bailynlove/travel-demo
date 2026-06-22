@@ -414,6 +414,28 @@ final class InteractionShellTests: XCTestCase {
         XCTAssertFalse(state.isTripAlbumPresented)
     }
 
+    func testTripAlbumCanPresentWatchPlanDetailWithoutLeavingAlbum() {
+        var state = InteractionShellState(activeView: .create)
+
+        state.openTripAlbumFromConversation()
+        state.openWatchPlanDetailFromTripAlbum(planID: "watch-plan-trip-1")
+
+        XCTAssertTrue(state.isTripAlbumPresented)
+        XCTAssertEqual(state.selectedWatchPlanDetailID, "watch-plan-trip-1")
+        XCTAssertEqual(state.activeView, .create)
+        XCTAssertEqual(state.tripAlbumPresentationLayer, .conversationTopOverlay)
+
+        state.closeWatchPlanDetail()
+
+        XCTAssertNil(state.selectedWatchPlanDetailID)
+        XCTAssertTrue(state.isTripAlbumPresented)
+
+        state.closeTripAlbum()
+
+        XCTAssertFalse(state.isTripAlbumPresented)
+        XCTAssertNil(state.selectedWatchPlanDetailID)
+    }
+
     func testFloatingGlassChromeDoesNotInterceptDockControls() {
         XCTAssertFalse(FloatingGlassHitPolicy.decorativeChromeAllowsHitTesting)
         XCTAssertEqual(FloatingGlassHitPolicy.sidebarGestureAttachment, .edgeOverlay)

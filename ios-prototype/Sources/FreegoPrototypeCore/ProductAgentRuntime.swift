@@ -2578,7 +2578,6 @@ public final class ConversationStore {
         self.fastPlanningLoop = fastPlanningLoop
         if let repository {
             sessions = (try? repository.loadConversationSessions(engine: engine)) ?? []
-            currentSessionID = sessions.max(by: { $0.updatedAt < $1.updatedAt })?.id
         }
     }
 
@@ -2614,6 +2613,17 @@ public final class ConversationStore {
         if let latest = sessions.max(by: { $0.updatedAt < $1.updatedAt }) {
             currentSessionID = latest.id
             return latest
+        }
+        return startNewSession()
+    }
+
+    /// #174 — the Freego助手 entry opens a blank conversation after app cold
+    /// launch, even when persisted history exists. During the same app run, an
+    /// explicitly selected or newly created session remains current.
+    @discardableResult
+    public func openAssistantEntrySession() -> ConversationSession {
+        if let currentSession {
+            return currentSession
         }
         return startNewSession()
     }

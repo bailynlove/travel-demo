@@ -299,6 +299,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
     public var isTripAlbumPresented: Bool
     public var isTripLibraryPresented: Bool
     public var selectedPlaceStopID: String?
+    public var selectedWatchPlanDetailID: String?
     public var pendingOverlayDestination: OverlayFollowUpDestination?
     public var tripAlbumReturnDestination: TripAlbumReturnDestination
     public var tripAlbumPresentationLayer: TripAlbumPresentationLayer
@@ -317,6 +318,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripAlbumPresented: Bool = false,
         isTripLibraryPresented: Bool = false,
         selectedPlaceStopID: String? = nil,
+        selectedWatchPlanDetailID: String? = nil,
         pendingOverlayDestination: OverlayFollowUpDestination? = nil,
         tripAlbumReturnDestination: TripAlbumReturnDestination = .primarySurface,
         tripAlbumPresentationLayer: TripAlbumPresentationLayer = .primarySurface,
@@ -330,6 +332,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         self.isTripAlbumPresented = isTripAlbumPresented
         self.isTripLibraryPresented = isTripLibraryPresented
         self.selectedPlaceStopID = selectedPlaceStopID
+        self.selectedWatchPlanDetailID = selectedWatchPlanDetailID
         self.pendingOverlayDestination = pendingOverlayDestination
         self.tripAlbumReturnDestination = tripAlbumReturnDestination
         self.tripAlbumPresentationLayer = tripAlbumPresentationLayer
@@ -464,6 +467,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
             !isTripAlbumPresented &&
             !isTripLibraryPresented &&
             selectedPlaceStopID == nil &&
+            selectedWatchPlanDetailID == nil &&
             pendingOverlayDestination == nil
         return isPrimarySurface && (activeView == .home || activeView == .watch)
     }
@@ -486,6 +490,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripLibraryPresented = false
         isTripAlbumPresented = true
         selectedPlaceStopID = nil
+        selectedWatchPlanDetailID = nil
         pendingOverlayDestination = nil
         tripAlbumReturnDestination = .primarySurface
         tripAlbumPresentationLayer = .primarySurface
@@ -495,6 +500,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripNowPresented = false
         isTripAlbumPresented = true
         selectedPlaceStopID = nil
+        selectedWatchPlanDetailID = nil
         pendingOverlayDestination = nil
         tripAlbumReturnDestination = .conversation
         tripAlbumPresentationLayer = .conversationTopOverlay
@@ -504,6 +510,7 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         isTripNowPresented = false
         isTripAlbumPresented = false
         selectedPlaceStopID = nil
+        selectedWatchPlanDetailID = nil
         pendingOverlayDestination = .tripAlbum
         tripAlbumReturnDestination = .primarySurface
         tripAlbumPresentationLayer = .primarySurface
@@ -523,10 +530,20 @@ public struct InteractionShellState: Codable, Equatable, Sendable {
         let destination = tripAlbumReturnDestination
         isTripAlbumPresented = false
         selectedPlaceStopID = nil
+        selectedWatchPlanDetailID = nil
         pendingOverlayDestination = nil
         tripAlbumReturnDestination = .primarySurface
         tripAlbumPresentationLayer = .primarySurface
         return destination
+    }
+
+    public mutating func openWatchPlanDetailFromTripAlbum(planID: String) {
+        guard isTripAlbumPresented else { return }
+        selectedWatchPlanDetailID = planID
+    }
+
+    public mutating func closeWatchPlanDetail() {
+        selectedWatchPlanDetailID = nil
     }
 
     public mutating func openPlaceDetail(stopID: String) {

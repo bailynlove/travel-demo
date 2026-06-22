@@ -159,6 +159,16 @@ public struct WatchPlan: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct WatchPlanSelection: Sendable {
+    public init() {}
+
+    public func planID(forTripID tripID: String, in plans: [WatchPlan]) -> String? {
+        plans.first { plan in
+            plan.tripID == tripID && plan.items.contains(where: \.isActive)
+        }?.id
+    }
+}
+
 public struct WatchPlanBuilder: Sendable {
     public init() {}
 

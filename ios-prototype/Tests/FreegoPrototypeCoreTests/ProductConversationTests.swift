@@ -3793,25 +3793,35 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(session.messages[1].text.contains("已生成旅行计划专辑"))
     }
 
-    func testConversationStoreRestoresLatestSessionWithMessagesAlbumAndMode() async throws {
+    func testAssistantEntryStartsBlankAfterColdLaunchAndHistoryCanBeRestored() async throws {
         let reply = """
         ```json
         \(albumJSON(title: "关西的初夏"))
         ```
         """
+        let repo = try SwiftDataTripRepository(inMemory: true)
         let engine = ScriptedLLMEngine(responses: ["query", "extract", reply])
-        let store = ConversationStore(engine: engine)
-        let productStore = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+        let store = ConversationStore(engine: engine, repository: repo)
+        let productStore = ProductStore(repository: repo, seedOnEmpty: false)
 
-        let session = store.resumeLatestOrCreate()
-        await session.generateTrip(from: ProductStore.defaultRequest, mode: .deep, store: productStore)
+        let historical = store.resumeLatestOrCreate()
+        await historical.generateTrip(from: ProductStore.defaultRequest, mode: .deep, store: productStore)
+        store.save()
 
-        let restored = store.resumeLatestOrCreate()
+        let relaunched = ConversationStore(engine: ScriptedLLMEngine(responses: []), repository: repo)
+        XCTAssertNil(relaunched.currentSession, "cold launch should not preselect historical sessions")
 
-        XCTAssertTrue(session === restored, "reopen should restore the most recent session instead of creating a blank one")
+        let blank = relaunched.openAssistantEntrySession()
+
+        XCTAssertEqual(relaunched.sessions.count, 2)
+        XCTAssertTrue(relaunched.currentSession === blank)
+        XCTAssertTrue(blank.messages.isEmpty)
+        XCTAssertTrue(relaunched.summaries.contains(where: { $0.id == historical.id }))
+
+        let restored = try XCTUnwrap(relaunched.selectSession(id: historical.id))
         XCTAssertEqual(restored.mode, .deep)
         XCTAssertEqual(restored.messages.count, 2)
-        XCTAssertNotNil(restored.messages[1].album)
+        XCTAssertEqual(restored.messages[1].album?.title, "关西的初夏")
     }
 
     func testConversationStoreRestoresQuickPlanningStepTraceWithoutDeveloperDiagnostics() async throws {

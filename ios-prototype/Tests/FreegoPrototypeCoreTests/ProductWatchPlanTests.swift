@@ -310,6 +310,52 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertEqual(dashboard.folders.first?.statusText, "监控中")
     }
 
+    func testWatchPlanSelectionUsesAlbumTripIDInsteadOfFirstPlan() {
+        let kansai = samplePlanningOutput().trip
+        let hangzhou = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: PlanningRequest(
+            origin: "北京",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "适中", themes: ["博物馆"], companions: "朋友", budget: "舒适"),
+            freeText: "想看西湖和博物馆",
+            startDate: "2026-07-12",
+            endDate: "2026-07-15",
+            memorySnapshot: ""
+        )).trip
+        let builder = WatchPlanBuilder()
+        let kansaiPlan = builder.confirm(builder.enableWatch(for: kansai, categories: [.transportation, .lodging, .tickets]))
+        let hangzhouPlan = builder.confirm(builder.enableWatch(for: hangzhou, categories: [.lodging, .tickets]))
+
+        let selectedPlanID = WatchPlanSelection().planID(
+            forTripID: hangzhou.id,
+            in: [kansaiPlan, hangzhouPlan]
+        )
+
+        XCTAssertEqual(selectedPlanID, hangzhouPlan.id)
+    }
+
+    func testWatchPlanSelectionIgnoresPlansWithoutActiveItems() {
+        let trip = samplePlanningOutput().trip
+        let builder = WatchPlanBuilder()
+        let plan = builder.confirm(builder.enableWatch(for: trip, categories: [.transportation, .lodging]))
+        let inactivePlan = WatchPlan(
+            id: plan.id,
+            tripID: plan.tripID,
+            categories: plan.categories,
+            frequencyTier: plan.frequencyTier,
+            items: plan.items.map { item in
+                var inactive = item
+                inactive.isActive = false
+                return inactive
+            },
+            setupStatus: plan.setupStatus
+        )
+
+        let selectedPlanID = WatchPlanSelection().planID(forTripID: trip.id, in: [inactivePlan])
+
+        XCTAssertNil(selectedPlanID)
+    }
+
     func testWatchDetailProjectionReadsPricePredictionAndTicketReservationFromDomainStore() throws {
         let trip = samplePlanningOutput().trip
         let plan = WatchPlanBuilder().confirm(
