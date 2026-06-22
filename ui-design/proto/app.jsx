@@ -6,6 +6,12 @@ const { useState, useRef, useEffect, useCallback } = React;
 
 const SCREEN_W = 440, SCREEN_H = 956, SIDE_W = 320;
 
+function initialViewFromURL() {
+  if (typeof window === 'undefined') return 'home';
+  const view = new URLSearchParams(window.location.search).get('view');
+  return ['home', 'watch', 'create'].includes(view) ? view : 'home';
+}
+
 function PhoneFrame({ children }) {
   const [scale, setScale] = useState(1);
   useEffect(() => {
@@ -32,11 +38,11 @@ function PhoneFrame({ children }) {
 }
 
 function App() {
-  const [view, setView] = useState('home');       // home | watch | create
+  const [view, setView] = useState(initialViewFromURL);       // home | watch | create
   const [meOpen, setMeOpen] = useState(false);
   const [dragX, setDragX] = useState(null);
   const [eventIdx, setEventIdx] = useState(0);     // 进行中播放条：行程中 / 盯盘中
-  const [overlay, setOverlay] = useState('trip');    // null | 'trip' | 'album'
+  const [overlay, setOverlay] = useState(null);    // null | 'trip' | 'album'
   const [detailStop, setDetailStop] = useState(null);
   const scaleRef = useRef(1);
   const g = useRef({ on: false, decided: false, horiz: false, mode: null, sx: 0, sy: 0 });

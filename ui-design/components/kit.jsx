@@ -1,5 +1,5 @@
-// kit.jsx — 旅人 shared design system: fonts, tokens, icons, phone chrome, primitives.
-// Aesthetic: 旅行杂志感 — warm paper, serif (Noto Serif SC) display, forest-green brand.
+// kit.jsx — Freego shared design system: fonts, tokens, icons, phone chrome, primitives.
+// Mirrors the Swift prototype DS tokens so the HTML screens stay aligned with the real app.
 // Everything exported to window for the per-screen babel scripts.
 
 // ── Fonts + global tokens (one-time injection) ────────────────────────────
@@ -13,24 +13,30 @@ if (typeof document !== 'undefined' && !document.getElementById('lr-tokens')) {
   s.id = 'lr-tokens';
   s.textContent = `
   :root{
-    --paper: oklch(0.984 0.006 80);
-    --paper-2: oklch(0.962 0.012 76);
-    --card: oklch(0.997 0.003 80);
-    --ink: oklch(0.27 0.014 62);
-    --ink-2: oklch(0.46 0.018 62);
-    --ink-3: oklch(0.62 0.016 66);
-    --hairline: oklch(0.905 0.012 76);
-    --hairline-2: oklch(0.86 0.014 76);
-    --brand: oklch(0.505 0.088 167);
-    --brand-deep: oklch(0.42 0.082 167);
-    --brand-tint: oklch(0.955 0.026 167);
-    --brand-tint-2: oklch(0.915 0.045 167);
-    --terra: oklch(0.63 0.115 42);
-    --terra-tint: oklch(0.945 0.03 48);
-    --ochre: oklch(0.74 0.095 72);
-    --ochre-tint: oklch(0.95 0.035 78);
-    --sage: oklch(0.68 0.05 150);
-    --sky: oklch(0.66 0.07 232);
+    --paper: #F8F5EE;
+    --paper-2: #F0ECE2;
+    --card: #FFFDF8;
+    --ink: #3B352D;
+    --ink-2: #756C60;
+    --ink-3: #A39B90;
+    --hairline: #E4DDD2;
+    --hairline-2: #D5CCC0;
+    --brand: #FFDC72;
+    --brand-deep: #7A5600;
+    --brand-tint: #FFFEB8;
+    --brand-tint-2: #FFF6A7;
+    --brand-on: #3B352D;
+    --icon-yellow: #FFF6A7;
+    --icon-orange: #FF8A00;
+    --route-blue: #6BAED3;
+    --route-blue-tint: #D8EEF6;
+    --stamp-red: #B26058;
+    --terra: #C07050;
+    --terra-tint: #F5E1D6;
+    --ochre: #D3AA55;
+    --ochre-tint: #F6EBCD;
+    --sage: #A8C7B2;
+    --sky: #9DC4D9;
     --serif: "Noto Serif SC", serif;
     --sans: "Noto Sans SC", -apple-system, system-ui, sans-serif;
     --mono: "DM Mono", ui-monospace, monospace;
@@ -99,6 +105,13 @@ const ICONS = {
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22V4"/>',
   wallet: '<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h14a1 1 0 0 1 1 1v2"/><path d="M3 7v10a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-4a2 2 0 0 1 0-4h4a1 1 0 0 0 1-1V9"/><circle cx="16" cy="13" r="1" fill="currentColor" stroke="none"/>',
   gauge: '<path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
+  folder: '<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H10l2 2h5.5A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-10Z"/>',
+  docTextMagnify: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h7"/><path d="M14 2v6h6"/><path d="M8 13h4M8 17h2M8 9h1"/><circle cx="17" cy="17" r="3"/><path d="m19.5 19.5 2 2"/>',
+  paperPlaneFill: '<path d="M21.5 3.5 2.7 11.2c-.9.4-.9 1.7.1 2l6.4 1.7 1.7 6.4c.3 1 1.6 1.1 2 .1l7.7-18.8c.3-.8-.4-1.5-1.1-1.1Z" fill="currentColor" stroke="none"/><path d="m9.4 14.6 4.8-4.8" stroke="currentColor"/>',
+  refreshCcw: '<path d="M3 12a9 9 0 0 1 15.6-6.1L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.6 6.1L3 16"/><path d="M3 21v-5h5"/>',
+  chevronUp: '<path d="m18 15-6-6-6 6"/>',
+  warningTriangle: '<path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
+  chartDown: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 6"/><path d="M19 13V9h-4"/>',
   planRoute: '<circle cx="6" cy="17.5" r="2.1"/><circle cx="18" cy="6.5" r="2.1"/><path d="M7.4 16.1C9.6 13.9 9.6 12 9.6 12s5-1 6.8-3.8"/><path d="M14.7 7.2 16.4 8.2 17.4 6.5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
@@ -160,12 +173,12 @@ function TabBar({ active = 'home', items }) {
         {tabs.map((t) => t.big ? (
           <div key={t.key} style={{ width: 52, height: 52, borderRadius: 18, background: 'var(--brand)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px color-mix(in oklch, var(--brand) 40%, transparent)' }}>
-            <Icon name="plus" size={26} color="#fff" stroke={2.2} />
+            <Icon name="plus" size={26} color="var(--brand-on)" stroke={2.2} />
           </div>
         ) : (
           <div key={t.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, width: 60 }}>
-            <Icon name={t.icon} size={25} color={active === t.key ? 'var(--brand)' : 'var(--ink-3)'} stroke={active === t.key ? 2.1 : 1.8} />
-            <span style={{ fontSize: 10.5, fontWeight: active === t.key ? 600 : 500, color: active === t.key ? 'var(--brand)' : 'var(--ink-3)' }}>{t.label}</span>
+            <Icon name={t.icon} size={25} color={active === t.key ? 'var(--brand-deep)' : 'var(--ink-3)'} stroke={active === t.key ? 2.1 : 1.8} />
+            <span style={{ fontSize: 10.5, fontWeight: active === t.key ? 600 : 500, color: active === t.key ? 'var(--brand-deep)' : 'var(--ink-3)' }}>{t.label}</span>
           </div>
         ))}
       </div>
@@ -181,7 +194,8 @@ function Photo({ label = 'photo', height = 160, radius = 18, tone = 'sand', styl
     terra: ['oklch(0.82 0.07 46)', 'oklch(0.74 0.09 42)'],
     sage: ['oklch(0.84 0.04 150)', 'oklch(0.77 0.05 152)'],
     sky: ['oklch(0.84 0.045 232)', 'oklch(0.77 0.06 232)'],
-    green: ['oklch(0.78 0.06 167)', 'oklch(0.70 0.075 167)'],
+    green: ['#FFF6A7', '#FFDC72'],
+    brand: ['#FFFEB8', '#FFDC72'],
   };
   const [a, b] = tones[tone] || tones.sand;
   return (
@@ -199,6 +213,75 @@ function Photo({ label = 'photo', height = 160, radius = 18, tone = 'sand', styl
         </div>
       )}
     </div>
+  );
+}
+
+function FreegoAppIconMark({ size = 42, showsBackground = true, style }) {
+  const radius = size * 0.27;
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: radius, position: 'relative', overflow: 'hidden',
+      background: showsBackground ? 'var(--icon-yellow)' : 'transparent',
+      boxShadow: showsBackground ? '0 4px 12px rgba(59,53,45,.10)' : 'none',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, ...style,
+    }}>
+      {showsBackground && <div style={{ position: 'absolute', inset: 0, background: 'rgba(255,255,255,.18)' }} />}
+      <span className="lr-serif" style={{ position: 'absolute', zIndex: 0, fontSize: size * 0.46, fontWeight: 700, color: 'var(--brand-deep)' }}>旅</span>
+      <img
+        src="../ios-prototype/FreegoPrototype/Assets/freego-penguin-cutout.png"
+        alt=""
+        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+        style={{ position: 'relative', zIndex: 1, width: size * (showsBackground ? 0.90 : 0.96), height: size * (showsBackground ? 0.90 : 0.96), objectFit: 'contain', display: 'block' }}
+      />
+    </div>
+  );
+}
+
+function FreegoPostmarkStamp({ size = 82, opacity = 0.82, rotation = -7, style }) {
+  return (
+    <img
+      src="../ios-prototype/FreegoPrototype/Assets/freego-complete-stamp.png"
+      alt=""
+      onError={(e) => {
+        if (e.currentTarget.dataset.fallback) return;
+        e.currentTarget.dataset.fallback = '1';
+        e.currentTarget.src = 'assets/freego-trip-complete-stamp-no-check.png';
+      }}
+      style={{
+        width: size, height: size, objectFit: 'contain', display: 'block',
+        opacity, transform: 'rotate(' + rotation + 'deg)', pointerEvents: 'none',
+        ...style,
+      }}
+    />
+  );
+}
+
+function AvatarButton({ showsName = false, onClick }) {
+  return (
+    <button onClick={onClick} aria-label="我的" style={{
+      display: 'flex', alignItems: 'center', gap: 9, border: 'none', background: 'transparent',
+      cursor: 'pointer', padding: 0, fontFamily: 'var(--sans)', color: 'var(--ink)',
+    }}>
+      <FreegoAppIconMark size={44} showsBackground={false} />
+      {showsName && (
+        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+          <span style={{ fontSize: 11, color: 'var(--ink-3)', lineHeight: 1.2 }}>我的</span>
+          <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.2 }}>林屿</span>
+        </span>
+      )}
+    </button>
+  );
+}
+
+function IconButton({ icon = 'bell', onClick, label, size = 42, tint = 'var(--ink-2)', style }) {
+  return (
+    <button onClick={onClick} aria-label={label || icon} style={{
+      width: size, height: size, borderRadius: 14, border: '1px solid var(--hairline)',
+      background: 'var(--card)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      cursor: 'pointer', color: tint, padding: 0, ...style,
+    }}>
+      <Icon name={icon} size={size > 42 ? 22 : 20} color={tint} stroke={2} />
+    </button>
   );
 }
 
@@ -230,4 +313,4 @@ function Badge({ children, color = 'var(--brand)', soft = true, style }) {
   );
 }
 
-Object.assign(window, { T, Icon, ICONS, StatusBar, HomeIndicator, TabBar, Photo, Chip, Badge });
+Object.assign(window, { T, Icon, ICONS, StatusBar, HomeIndicator, TabBar, Photo, Chip, Badge, FreegoAppIconMark, FreegoPostmarkStamp, AvatarButton, IconButton });
