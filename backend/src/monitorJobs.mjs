@@ -4,11 +4,12 @@ import { detectPriceEvent, shouldPush } from './priceEventDetector.mjs';
 const FREQUENCY_MINUTES = {
   every12h: 12 * 60,
   every6h: 6 * 60,
-  every1h: 60,
+  every3h: 3 * 60,
   // Backward-compatible aliases for older ToolManifest calls.
   low: 12 * 60,
   standard: 6 * 60,
-  high: 60
+  high: 3 * 60,
+  every1h: 60
 };
 
 export function createMonitorJobs({

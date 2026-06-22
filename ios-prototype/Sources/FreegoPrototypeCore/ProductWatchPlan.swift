@@ -21,7 +21,7 @@ public enum WatchCategory: String, Codable, Equatable, Hashable, Comparable, Sen
 public enum WatchFrequencyTier: String, CaseIterable, Codable, Equatable, Hashable, Comparable, Sendable {
     case every12h
     case every6h
-    case every1h
+    case every3h
 
     public static func < (lhs: WatchFrequencyTier, rhs: WatchFrequencyTier) -> Bool {
         lhs.sortIndex < rhs.sortIndex
@@ -31,7 +31,7 @@ public enum WatchFrequencyTier: String, CaseIterable, Codable, Equatable, Hashab
         switch self {
         case .every12h: 12 * 60
         case .every6h: 6 * 60
-        case .every1h: 60
+        case .every3h: 3 * 60
         }
     }
 
@@ -39,7 +39,7 @@ public enum WatchFrequencyTier: String, CaseIterable, Codable, Equatable, Hashab
         switch self {
         case .every12h: "每 12 小时"
         case .every6h: "每 6 小时"
-        case .every1h: "每 1 小时"
+        case .every3h: "每 3 小时"
         }
     }
 
@@ -47,7 +47,7 @@ public enum WatchFrequencyTier: String, CaseIterable, Codable, Equatable, Hashab
         switch self {
         case .every12h: 0
         case .every6h: 1
-        case .every1h: 2
+        case .every3h: 2
         }
     }
 }
@@ -69,6 +69,54 @@ public struct WatchSetupStatus: Codable, Equatable, Sendable {
         self.tripID = tripID
         self.stage = stage
         self.watchPlanID = watchPlanID
+    }
+}
+
+public enum WatchAgentLoopStage: String, Codable, CaseIterable, Equatable, Sendable {
+    case watchItemDecomposition
+    case watchItemCreation
+    case planFileGeneration
+    case providerHistoryQuery
+    case predictionAndMonitor
+
+    public var statusText: String {
+        switch self {
+        case .watchItemDecomposition:
+            "拆解盯盘项目"
+        case .watchItemCreation:
+            "创建盯盘项目"
+        case .planFileGeneration:
+            "生成盯盘计划"
+        case .providerHistoryQuery:
+            "分析盯盘项并调用飞猪查询工具"
+        case .predictionAndMonitor:
+            "刷新建议并进入持续盯盘"
+        }
+    }
+
+    public var statusLineText: String {
+        switch self {
+        case .watchItemDecomposition:
+            "正在识别可盯项目"
+        case .watchItemCreation:
+            "正在创建盯盘项目"
+        case .planFileGeneration:
+            "正在生成盯盘计划"
+        case .providerHistoryQuery:
+            "正在查询飞猪"
+        case .predictionAndMonitor:
+            "正在刷新建议并准备持续盯盘"
+        }
+    }
+}
+
+public struct WatchAgentLoopProgress: Equatable, Sendable {
+    public let stage: WatchAgentLoopStage
+    public let text: String
+
+    public init(stage: WatchAgentLoopStage, text: String) {
+        self.stage = stage
+        self.text = text
     }
 }
 
@@ -178,7 +226,7 @@ public struct WatchToolManifest: Codable, Equatable, Sendable {
                 .init(name: "startDate", type: "date", required: true, enumValues: []),
                 .init(name: "endDate", type: "date", required: true, enumValues: []),
                 .init(name: "frequencyMinutes", type: "integer", required: true, enumValues: []),
-                .init(name: "frequencyTier", type: "enum", required: true, enumValues: ["every12h", "every6h", "every1h"]),
+                .init(name: "frequencyTier", type: "enum", required: true, enumValues: ["every12h", "every6h", "every3h"]),
                 .init(name: "notificationPolicy", type: "object", required: true, enumValues: [])
             ],
             returnShape: "WatchDataBatch { pricePoints: PricePoint[], availabilityPoints: AvailabilityPoint[], dataAvailability: PriceDataAvailability[] }"
@@ -328,6 +376,358 @@ public struct WatchHistoryService: Sendable {
             store.upsertPriceDataAvailability(availability)
         }
         return batch
+    }
+
+    public static func flypigSkillAdapter() -> WatchHistoryService {
+        WatchHistoryService { request, plan in
+            let now = "\(request.startDate)T08:00:00Z"
+            var pricePoints: [PricePoint] = []
+            var availabilityPoints: [AvailabilityPoint] = []
+            var dataAvailability: [PriceDataAvailability] = []
+
+            for item in plan.items where request.watchItemIDs.isEmpty || request.watchItemIDs.contains(item.id) {
+                switch item.kind {
+                case .ticket:
+                    if let price = item.currentPriceCents {
+                        pricePoints.append(.init(
+                            id: "\(item.id)-flypig-history",
+                            watchItemID: item.id,
+                            timestamp: now,
+                            priceCents: price,
+                            source: request.provider,
+                            collectionMethod: .history,
+                            deepLink: item.reservationWindow?.deepLink
+                        ))
+                    }
+                    availabilityPoints.append(.init(
+                        id: "\(item.id)-flypig-availability",
+                        watchItemID: item.id,
+                        timestamp: now,
+                        status: .saleNotOpen,
+                        reservationOpensAt: item.reservationWindow?.opensAt,
+                        bookableDate: item.reservationWindow?.bookableDates.first,
+                        remainingInventory: nil,
+                        demandLevel: .extreme,
+                        source: request.provider,
+                        bookingChannel: item.reservationWindow?.bookingChannels.first ?? "飞猪",
+                        deepLink: item.reservationWindow?.deepLink,
+                        collectionMethod: .history
+                    ))
+                    dataAvailability.append(.init(
+                        watchItemID: item.id,
+                        state: .historicalDataInsufficient,
+                        reason: "飞猪查询工具返回预约状态和当前票价"
+                    ))
+                default:
+                    let current = item.currentPriceCents ?? item.targetPriceCents ?? 50_000
+                    let previous = current + max(600, current / 40)
+                    pricePoints.append(contentsOf: [
+                        .init(
+                            id: "\(item.id)-flypig-history-1",
+                            watchItemID: item.id,
+                            timestamp: "\(request.startDate)T00:00:00Z",
+                            priceCents: previous,
+                            source: request.provider,
+                            collectionMethod: .history,
+                            deepLink: item.providerRef.query == nil ? nil : "https://www.fliggy.com"
+                        ),
+                        .init(
+                            id: "\(item.id)-flypig-history-2",
+                            watchItemID: item.id,
+                            timestamp: now,
+                            priceCents: current,
+                            source: request.provider,
+                            collectionMethod: .history,
+                            deepLink: item.providerRef.query == nil ? nil : "https://www.fliggy.com"
+                        )
+                    ])
+                    dataAvailability.append(.init(
+                        watchItemID: item.id,
+                        state: .hasHistoricalSeries,
+                        reason: nil
+                    ))
+                }
+            }
+
+            return WatchDataBatch(
+                pricePoints: pricePoints,
+                availabilityPoints: availabilityPoints,
+                dataAvailability: dataAvailability
+            )
+        }
+    }
+}
+
+public struct WatchAgentLoopOutput: Equatable, Sendable {
+    public let plan: WatchPlan
+    public let store: ProductV1DomainStore
+    public let planFile: WatchPlanFileContent
+    public let runSteps: [WatchRunStepContent]
+
+    public init(plan: WatchPlan, store: ProductV1DomainStore, planFile: WatchPlanFileContent, runSteps: [WatchRunStepContent]) {
+        self.plan = plan
+        self.store = store
+        self.planFile = planFile
+        self.runSteps = runSteps
+    }
+}
+
+public struct WatchAgentLoop: Sendable {
+    private let historyService: WatchHistoryService
+
+    public init(historyService: WatchHistoryService = .flypigSkillAdapter()) {
+        self.historyService = historyService
+    }
+
+    public func startWatch(
+        for trip: DomainTrip,
+        categories: [WatchCategory],
+        frequencyTier: WatchFrequencyTier = .every6h,
+        now: String,
+        onProgress: (@Sendable (WatchAgentLoopProgress) -> Void)? = nil,
+        onStage: (@Sendable (WatchAgentLoopStage) -> Void)? = nil
+    ) -> WatchAgentLoopOutput {
+        let builder = WatchPlanBuilder()
+        var steps: [WatchRunStepContent] = []
+
+        enter(.watchItemDecomposition, onProgress: onProgress, onStage: onStage)
+        let draft = builder.enableWatch(for: trip, categories: categories)
+        var router = ToolRouter(store: ProductV1DomainStore(trips: [trip]))
+        let candidateSummary = draft.candidates.map(\.title).joined(separator: "、")
+        steps.append(.init(
+            id: WatchAgentLoopStage.watchItemDecomposition.rawValue,
+            title: WatchAgentLoopStage.watchItemDecomposition.statusText,
+            detail: "\(draft.candidates.count) 项：\(candidateSummary)",
+            status: "done"
+        ))
+
+        enter(.watchItemCreation, onProgress: onProgress, onStage: onStage)
+        var createdTitles: [String] = []
+        var failedTitles: [String] = []
+
+        for item in draft.candidates {
+            let toolJSON = createWatchItemToolCallJSON(for: item)
+            do {
+                _ = try router.execute(json: toolJSON)
+                createdTitles.append(item.title)
+            } catch {
+                failedTitles.append("\(item.title)：\(error)")
+            }
+        }
+        steps.append(.init(
+            id: WatchAgentLoopStage.watchItemCreation.rawValue,
+            title: WatchAgentLoopStage.watchItemCreation.statusText,
+            detail: creationDetail(createdTitles: createdTitles, failedTitles: failedTitles),
+            status: failedTitles.isEmpty ? "done" : "failed"
+        ))
+
+        var routedStore = router.store
+        let routedItems = draft.candidates.map { routedStore.watchItem(id: $0.id) ?? $0 }
+        let routedDraft = WatchPlanDraft(
+            tripID: draft.tripID,
+            categories: draft.categories,
+            candidates: routedItems,
+            setupStatus: draft.setupStatus
+        )
+        let plan = builder.confirm(routedDraft, frequencyTier: frequencyTier)
+
+        let historyQuery = WatchQueryRequest(
+            mode: .history,
+            provider: "flyai",
+            watchItemIDs: plan.items.map(\.id),
+            itemKinds: plan.items.map(\.kind),
+            startDate: trip.startDate,
+            endDate: trip.endDate,
+            frequencyMinutes: frequencyTier.minutes,
+            frequencyTier: frequencyTier.rawValue,
+            notificationPolicy: ["source": "userConfirmedWatch"]
+        )
+        let monitorQuery = WatchQueryRequest(
+            mode: .monitor,
+            provider: "flyai",
+            watchItemIDs: plan.items.map(\.id),
+            itemKinds: plan.items.map(\.kind),
+            startDate: trip.startDate,
+            endDate: trip.endDate,
+            frequencyMinutes: frequencyTier.minutes,
+            frequencyTier: frequencyTier.rawValue,
+            notificationPolicy: [
+                "source": "userConfirmedWatch",
+                "actualSchedule": "providerQuotaProtected"
+            ]
+        )
+
+        enter(.planFileGeneration, onProgress: onProgress, onStage: onStage)
+        steps.append(.init(
+            id: WatchAgentLoopStage.planFileGeneration.rawValue,
+            title: WatchAgentLoopStage.planFileGeneration.statusText,
+            detail: "已生成 \(plan.items.count) 项盯盘项目的结构化执行文件，详细参数默认折叠",
+            status: "done"
+        ))
+
+        enter(.providerHistoryQuery, onProgress: onProgress, onStage: onStage)
+        do {
+            let batch = try historyService.run(historyQuery, for: plan, into: &routedStore)
+            steps.append(.init(
+                id: WatchAgentLoopStage.providerHistoryQuery.rawValue,
+                title: WatchAgentLoopStage.providerHistoryQuery.statusText,
+                detail: "已完成飞猪查价，更新 \(batch.pricePoints.count) 条价格记录、\(batch.availabilityPoints.count) 条预约/库存记录",
+                status: "done"
+            ))
+        } catch {
+            steps.append(.init(
+                id: WatchAgentLoopStage.providerHistoryQuery.rawValue,
+                title: "飞猪查询失败",
+                detail: "\(error)",
+                status: "failed"
+            ))
+        }
+
+        enter(.predictionAndMonitor, onProgress: onProgress, onStage: onStage)
+        _ = PredictionRefreshService(engine: DefaultForecastEngine()).refresh(
+            plan: plan,
+            store: &routedStore,
+            generatedAt: now
+        )
+        steps.append(.init(
+            id: WatchAgentLoopStage.predictionAndMonitor.rawValue,
+            title: WatchAgentLoopStage.predictionAndMonitor.statusText,
+            detail: "\(frequencyTier.displayText) 检测参数已进入持续盯盘，实际调度受平台配额保护",
+            status: "done"
+        ))
+
+        return WatchAgentLoopOutput(
+            plan: plan,
+            store: routedStore,
+            planFile: WatchPlanFileContent(
+                fileName: "盯盘计划.json",
+                json: encodePlanJSON(
+                    plan,
+                    historyQuery: historyQuery,
+                    monitorQuery: monitorQuery,
+                    steps: steps
+                ),
+                markdown: builder.exportMarkdown(plan)
+            ),
+            runSteps: steps
+        )
+    }
+
+    private func enter(
+        _ stage: WatchAgentLoopStage,
+        onProgress: (@Sendable (WatchAgentLoopProgress) -> Void)?,
+        onStage: (@Sendable (WatchAgentLoopStage) -> Void)?
+    ) {
+        onStage?(stage)
+        onProgress?(WatchAgentLoopProgress(stage: stage, text: "\(stage.statusLineText)…"))
+    }
+
+    private func creationDetail(createdTitles: [String], failedTitles: [String]) -> String {
+        if failedTitles.isEmpty {
+            return "\(createdTitles.count) 项已通过项目创建工具写入盯盘计划：\(createdTitles.joined(separator: "、"))"
+        }
+        let successText = createdTitles.isEmpty ? "无成功项目" : "\(createdTitles.count) 项已写入"
+        return "\(successText)；失败：\(failedTitles.joined(separator: "；"))"
+    }
+
+    private func createWatchItemToolCallJSON(for item: DomainWatchItem) -> String {
+        let call = WatchCreateItemToolCall(name: "createWatchItem", arguments: .init(item: item))
+        let encoder = planJSONEncoder()
+        guard let data = try? encoder.encode(call),
+              let json = String(data: data, encoding: .utf8) else {
+            return #"{"name":"createWatchItem","arguments":{}}"#
+        }
+        return json
+    }
+
+    private func encodePlanJSON(
+        _ plan: WatchPlan,
+        historyQuery: WatchQueryRequest,
+        monitorQuery: WatchQueryRequest,
+        steps: [WatchRunStepContent]
+    ) -> String {
+        let encoder = planJSONEncoder()
+        let artifact = WatchAgentLoopArtifact(
+            controlOwner: "Swift",
+            modelRole: "端侧 MNN/Qwen 读取 Trip、WatchPlan 与 ToolManifest 后产出工具参数和建议解释",
+            backendRole: "薄后端只做 ProviderAdapter、配额保护、MonitorJob 与 WatchDataFile 同步",
+            hiddenArtifacts: ["ToolManifest", "history 查询参数", "monitor 查询参数"],
+            stages: WatchAgentLoopStage.allCases.map(\.statusLineText),
+            historyQuery: historyQuery,
+            monitorQuery: monitorQuery,
+            runSteps: steps
+        )
+        let envelope = WatchPlanJSONEnvelope(
+            watchPlan: plan,
+            toolManifest: WatchToolManifest.default,
+            agentLoop: artifact
+        )
+        guard let data = try? encoder.encode(envelope),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return displayJSON(json)
+    }
+
+    private func displayJSON(_ json: String) -> String {
+        json
+            .replacingOccurrences(of: "FlyAI", with: "飞猪")
+            .replacingOccurrences(of: "flyai", with: "飞猪")
+            .replacingOccurrences(of: "FlyPig", with: "飞猪")
+            .replacingOccurrences(of: "flypig", with: "飞猪")
+            .replacingOccurrences(of: "fliggy", with: "飞猪")
+            .replacingOccurrences(of: "meituan", with: "美团")
+            .replacingOccurrences(of: "qunar", with: "去哪儿")
+    }
+
+    private func planJSONEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }
+}
+
+private struct WatchPlanJSONEnvelope: Codable {
+    let watchPlan: WatchPlan
+    let toolManifest: WatchToolManifest
+    let agentLoop: WatchAgentLoopArtifact
+}
+
+private struct WatchAgentLoopArtifact: Codable {
+    let controlOwner: String
+    let modelRole: String
+    let backendRole: String
+    let hiddenArtifacts: [String]
+    let stages: [String]
+    let historyQuery: WatchQueryRequest
+    let monitorQuery: WatchQueryRequest
+    let runSteps: [WatchRunStepContent]
+}
+
+private struct WatchCreateItemToolCall: Codable {
+    let name: String
+    let arguments: Arguments
+
+    struct Arguments: Codable {
+        let id: String
+        let kind: WatchKind
+        let title: String
+        let targetPriceCents: Int?
+        let currentPriceCents: Int?
+        let providerRef: SourceRef
+        let isActive: Bool
+        let reservationWindow: ReservationWindow?
+
+        init(item: DomainWatchItem) {
+            id = item.id
+            kind = item.kind
+            title = item.title
+            targetPriceCents = item.targetPriceCents
+            currentPriceCents = item.currentPriceCents
+            providerRef = item.providerRef
+            isActive = item.isActive
+            reservationWindow = item.reservationWindow
+        }
     }
 }
 
@@ -628,7 +1028,13 @@ public struct WatchProjectionBuilder: Sendable {
         )
     }
 
-    public func detail(plan: WatchPlan, store: ProductV1DomainStore, generatedAt: String) -> WatchScreenContent {
+    public func detail(
+        plan: WatchPlan,
+        store: ProductV1DomainStore,
+        generatedAt: String,
+        planFile: WatchPlanFileContent? = nil,
+        runSteps: [WatchRunStepContent] = []
+    ) -> WatchScreenContent {
         let tripTitle = store.trip(id: plan.tripID)?.title ?? plan.tripID
         let pricePointCount = plan.items.reduce(0) { partial, item in
             partial + store.pricePoints(forWatch: item.id).count
@@ -641,7 +1047,9 @@ public struct WatchProjectionBuilder: Sendable {
             summarySubtitle: "\(frequencyText(plan.frequencyTier))刷新 · \(actionableCount) 项处于建议行动时段 · 已同步 \(pricePointCount) 条数据",
             items: plan.items.map { item in
                 project(item: item, store: store, generatedAt: generatedAt)
-            }
+            },
+            planFile: planFile,
+            runSteps: runSteps
         )
     }
 
@@ -866,7 +1274,7 @@ public struct WatchProjectionBuilder: Sendable {
 
     private func providerDisplayName(_ provider: String) -> String {
         switch provider {
-        case "flyai": "FlyAI / 飞猪"
+        case "flyai": "飞猪"
         case "fliggy": "飞猪"
         case "meituan": "美团"
         case "qunar": "去哪儿"
@@ -1139,7 +1547,7 @@ public struct DefaultForecastEngine: ForecastEngine {
     }
 }
 
-private extension Array where Element == WatchCategory {
+extension Array where Element == WatchCategory {
     func normalizedWatchCategories() -> [WatchCategory] {
         Array(Set(self)).sorted()
     }

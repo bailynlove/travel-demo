@@ -19,8 +19,8 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertEqual(draft.categories, [.transportation, .lodging])
         XCTAssertEqual(draft.candidates.map(\.kind), [.flight, .lodging])
 
-        let plan = WatchPlanBuilder().confirm(draft, frequencyTier: .every1h)
-        XCTAssertEqual(plan.frequencyTier, .every1h)
+        let plan = WatchPlanBuilder().confirm(draft, frequencyTier: .every3h)
+        XCTAssertEqual(plan.frequencyTier, .every3h)
     }
 
     func testUserCanRemoveWatchItemCandidatesBeforeConfirmingAndExportMarkdown() {
@@ -50,7 +50,7 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertTrue(historyTool?.fields.first { $0.name == "mode" }?.enumValues.contains("history") == true)
         XCTAssertTrue(historyTool?.fields.first { $0.name == "mode" }?.enumValues.contains("monitor") == true)
         XCTAssertTrue(historyTool?.fields.first { $0.name == "mode" }?.enumValues.contains("refreshNow") == true)
-        XCTAssertEqual(historyTool?.fields.first { $0.name == "frequencyTier" }?.enumValues, ["every12h", "every6h", "every1h"])
+        XCTAssertEqual(historyTool?.fields.first { $0.name == "frequencyTier" }?.enumValues, ["every12h", "every6h", "every3h"])
         XCTAssertTrue(historyTool?.returnShape.contains("PricePoint") == true)
         XCTAssertTrue(historyTool?.returnShape.contains("AvailabilityPoint") == true)
         XCTAssertTrue(historyTool?.returnShape.contains("PriceDataAvailability") == true)
@@ -127,6 +127,41 @@ final class ProductWatchPlanTests: XCTestCase {
         XCTAssertEqual(store.pricePoints(forWatch: flightID).first?.deepLink, "https://www.fliggy.com/flight")
         XCTAssertEqual(store.availabilityPoints(forWatch: ticketID).first?.demandLevel, .high)
         XCTAssertEqual(store.priceDataAvailability(forWatch: ticketID)?.state, .historicalDataInsufficient)
+    }
+
+    func testWatchAgentLoopCreatesWatchItemsExportsJSONAndCallsFlypigSkillAdapter() throws {
+        let trip = samplePlanningOutput().trip
+
+        let output = WatchAgentLoop().startWatch(
+            for: trip,
+            categories: [.transportation, .lodging, .tickets],
+            frequencyTier: .every3h,
+            now: "2026-06-19T08:00:00Z"
+        )
+
+        let flight = try XCTUnwrap(output.plan.items.first { $0.kind == .flight })
+        let ticket = try XCTUnwrap(output.plan.items.first { $0.kind == .ticket })
+
+        XCTAssertEqual(output.plan.frequencyTier, .every3h)
+        XCTAssertEqual(output.plan.items.map(\.providerRef.provider), ["flyai", "flyai", "flyai"])
+        XCTAssertEqual(flight.providerRef.kind, "flight")
+        XCTAssertEqual(flight.providerRef.query?["origin"], "上海")
+        XCTAssertEqual(ticket.reservationWindow?.bookingChannels.first, "飞猪")
+        XCTAssertEqual(output.planFile.fileName, "盯盘计划.json")
+        XCTAssertTrue(output.planFile.json.contains(#""frequencyTier" : "every3h""#))
+        XCTAssertTrue(output.planFile.json.contains(#""provider" : "飞猪""#))
+        XCTAssertTrue(output.planFile.json.contains(#""agentLoop""#))
+        XCTAssertTrue(output.planFile.json.contains(#""mode" : "history""#))
+        XCTAssertTrue(output.planFile.json.contains(#""mode" : "monitor""#))
+        XCTAssertFalse(output.planFile.json.contains("flyai"))
+        XCTAssertFalse(output.planFile.json.contains("fliggy"))
+        XCTAssertEqual(output.runSteps.map(\.id), WatchAgentLoopStage.allCases.map(\.rawValue))
+        XCTAssertTrue(output.runSteps.map(\.title).contains("创建盯盘项目"))
+        XCTAssertTrue(output.runSteps.map(\.title).contains("分析盯盘项并调用飞猪查询工具"))
+        XCTAssertTrue(output.runSteps.map(\.title).contains("刷新建议并进入持续盯盘"))
+        XCTAssertFalse(output.store.pricePoints(forWatch: flight.id).isEmpty)
+        XCTAssertEqual(output.store.availabilityPoints(forWatch: ticket.id).first?.source, "flyai")
+        XCTAssertEqual(output.store.availabilityPoints(forWatch: ticket.id).first?.demandLevel, .extreme)
     }
 
     func testForecastEngineBuildsPredictionAndSingleItemPriceTrendFromHistory() throws {

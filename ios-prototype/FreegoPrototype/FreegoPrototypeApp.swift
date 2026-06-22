@@ -180,6 +180,14 @@ struct PrototypeRoot: View {
         guard let id = activeAlbumTripID else { return [] }
         return productStore.watchItems(forTripID: id)
     }
+    private var activeAlbumWatchPlanFile: WatchPlanFileContent? {
+        guard let id = activeAlbumTripID else { return nil }
+        return watchRuntime.planFile(forTripID: id)
+    }
+    private var activeAlbumWatchRunSteps: [WatchRunStepContent] {
+        guard let id = activeAlbumTripID else { return [] }
+        return watchRuntime.runSteps(forTripID: id)
+    }
     private var homeContent: HomeContent { productStore.homeContent(fallback: productData.home) }
 
     private func openTripAlbum(id: String) {
@@ -206,6 +214,33 @@ struct PrototypeRoot: View {
             presentedAlbumTrip = nil
             presentedAlbumTripID = nil
             _ = shellState.closeTripAlbum()
+        }
+    }
+
+    private func syncWatchRuntimeFromProductStore() {
+        let previousSelection = watchRuntime.selectedPlanID
+        let productTripIDs = Set(productStore.trips.map(\.id))
+        let activeTripIDs = Set(productStore.trips.compactMap { trip -> String? in
+            let items = productStore.watchItems(forTripID: trip.id)
+            return items.contains(where: \.isActive) ? trip.id : nil
+        })
+        for plan in watchRuntime.plans where productTripIDs.contains(plan.tripID) && !activeTripIDs.contains(plan.tripID) {
+            watchRuntime.removePlan(forTripID: plan.tripID)
+        }
+        for trip in productStore.trips where !watchRuntime.hasPlan(forTripID: trip.id) {
+            let items = productStore.watchItems(forTripID: trip.id)
+            guard items.contains(where: \.isActive) else { continue }
+            watchRuntime.createPlan(
+                for: trip,
+                categories: productStore.suggestedWatchCategories(forTripID: trip.id),
+                frequencyTier: .every6h
+            )
+        }
+        if let previousSelection,
+           watchRuntime.plans.contains(where: { $0.id == previousSelection }) {
+            watchRuntime.selectedPlanID = previousSelection
+        } else {
+            watchRuntime.selectedPlanID = nil
         }
     }
 
@@ -246,7 +281,7 @@ struct PrototypeRoot: View {
                     }
                         .transition(.opacity)
                 case .watch:
-                    WatchScreen(route: .constant(.watch), runtime: $watchRuntime) {
+                    WatchScreen(route: .constant(.watch), runtime: $watchRuntime, productStore: $productStore) {
                         shellState.openMeSidebar()
                     }
                         .transition(.opacity)
@@ -270,6 +305,8 @@ struct PrototypeRoot: View {
                 TripAlbumOverlay(
                     trip: activeAlbumTrip,
                     watchItems: activeAlbumWatchItems,
+                    watchPlanFile: activeAlbumWatchPlanFile,
+                    watchRunSteps: activeAlbumWatchRunSteps,
                     onClose: {
                         let destination = shellState.closeTripAlbum()
                         presentedAlbumTrip = nil
@@ -283,7 +320,20 @@ struct PrototypeRoot: View {
                     },
                     onWatchEnabledChange: { enabled in
                         if let tripID = activeAlbumTripID {
-                            productStore.setWatchItemsActive(forTripID: tripID, enabled: enabled)
+                            if enabled {
+                                let categories = productStore.suggestedWatchCategories(forTripID: tripID)
+                                productStore.enableWatch(forTripID: tripID, categories: categories)
+                                if let trip = productStore.domainTrip(forTripID: tripID) {
+                                    watchRuntime.createPlan(
+                                        for: trip,
+                                        categories: categories,
+                                        frequencyTier: .every6h
+                                    )
+                                }
+                            } else {
+                                productStore.setWatchItemsActive(forTripID: tripID, enabled: false)
+                                watchRuntime.removePlan(forTripID: tripID)
+                            }
                         }
                     },
                     onWatch: {
@@ -377,9 +427,11 @@ struct PrototypeRoot: View {
         // whenever the saved trips change (generate / delete / refresh) and on appear.
         .onChange(of: productStore.trips) { _, _ in
             shellState.inProgressEvents = productStore.inProgressEvents()
+            syncWatchRuntimeFromProductStore()
         }
         .onAppear {
             shellState.inProgressEvents = productStore.inProgressEvents()
+            syncWatchRuntimeFromProductStore()
         }
     }
 }
@@ -1172,6 +1224,8 @@ struct TripStopRow: View {
 struct TripAlbumOverlay: View {
     let trip: TripNowTrip
     let watchItems: [DomainWatchItem]
+    let watchPlanFile: WatchPlanFileContent?
+    let watchRunSteps: [WatchRunStepContent]
     let onClose: () -> Void
     let onOpenStop: (TripNowStop) -> Void
     let onWatchEnabledChange: (Bool) -> Void
@@ -1203,6 +1257,8 @@ struct TripAlbumOverlay: View {
 
                     TripWatchNeedCard(
                         watchItems: watchItems,
+                        watchPlanFile: watchPlanFile,
+                        watchRunSteps: watchRunSteps,
                         onWatchEnabledChange: onWatchEnabledChange,
                         onOpenWatch: onWatch
                     )
@@ -1224,12 +1280,17 @@ struct TripAlbumOverlay: View {
 
 struct TripWatchNeedCard: View {
     let watchItems: [DomainWatchItem]
+    let watchPlanFile: WatchPlanFileContent?
+    let watchRunSteps: [WatchRunStepContent]
     let onWatchEnabledChange: (Bool) -> Void
     let onOpenWatch: () -> Void
 
     private var hasWatchItems: Bool { !watchItems.isEmpty }
     private var isWatchEnabled: Bool { watchItems.contains { $0.isActive } }
     private var activeItems: [DomainWatchItem] { watchItems.filter(\.isActive) }
+    private var reservationItems: [DomainWatchItem] {
+        activeItems.filter { $0.kind == .ticket && $0.reservationWindow != nil }
+    }
     private var categorySummaries: [TripWatchDisplayCategory] {
         TripWatchDisplayCategory.allCases.filter { category in
             activeItems.contains { category.contains($0.kind) }
@@ -1303,11 +1364,14 @@ struct TripWatchNeedCard: View {
                             ForEach(categorySummaries) { category in
                                 WatchFilterSummaryChip(
                                     icon: category.icon,
-                                    title: category.title,
-                                    count: activeItems.filter { category.contains($0.kind) }.count
+                                    title: category.title
                                 )
                             }
                         }
+                    }
+
+                    if watchPlanFile != nil || !watchRunSteps.isEmpty {
+                        TripWatchAgentLoopSummary(file: watchPlanFile, steps: watchRunSteps)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -1318,6 +1382,17 @@ struct TripWatchNeedCard: View {
                             WatchNeedItemRow(item: item)
                             if item.id != activeItems.last?.id {
                                 Divider().overlay(DS.hairline.opacity(0.5))
+                            }
+                        }
+                    }
+
+                    if !reservationItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("门票预约")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(DS.ink2)
+                            ForEach(reservationItems) { item in
+                                TicketReservationNeedRow(item: item)
                             }
                         }
                     }
@@ -1409,7 +1484,6 @@ enum TripWatchDisplayCategory: String, CaseIterable, Identifiable {
 struct WatchFilterSummaryChip: View {
     let icon: String
     let title: String
-    let count: Int
 
     var body: some View {
         HStack(spacing: 5) {
@@ -1419,12 +1493,6 @@ struct WatchFilterSummaryChip: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
-            Text("\(count)")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(DS.brandDeep)
-                .frame(width: 18, height: 18)
-                .background(DS.iconYellow.opacity(0.9))
-                .clipShape(Circle())
         }
         .foregroundStyle(DS.brandDeep)
         .padding(.horizontal, 9)
@@ -1432,6 +1500,65 @@ struct WatchFilterSummaryChip: View {
         .background(DS.brandTint.opacity(0.58))
         .clipShape(Capsule())
         .overlay(Capsule().stroke(DS.brandDeep.opacity(0.12)))
+    }
+}
+
+struct TripWatchAgentLoopSummary: View {
+    let file: WatchPlanFileContent?
+    let steps: [WatchRunStepContent]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(DS.brandDeep)
+                    .frame(width: 28, height: 28)
+                    .background(DS.brandTint.opacity(0.74))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("盯盘 Agent Loop 已完成")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    Text(loopSubtitle)
+                        .font(.system(size: 10.8, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(steps.prefix(5)) { step in
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: step.status == "done" ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(step.status == "done" ? DS.sage : DS.terra)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(step.title)
+                                .font(.system(size: 11.6, weight: .semibold))
+                                .foregroundStyle(DS.ink)
+                            Text(step.detail)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(DS.ink3)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(DS.brandTint.opacity(0.28))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(DS.brandDeep.opacity(0.10)))
+    }
+
+    private var loopSubtitle: String {
+        let fileName = file?.fileName ?? "盯盘计划.json"
+        return "\(fileName) · \(max(steps.count, 1)) 步 · 飞猪查询"
     }
 }
 
@@ -1458,7 +1585,7 @@ struct WatchNeedItemRow: View {
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
-                Text("\(item.kind.needTitle) · \(item.providerRef.provider)")
+                Text("\(item.kind.needTitle) · \(watchProviderDisplayName(item.providerRef.provider))")
                     .font(.system(size: 10.8, weight: .medium))
                     .foregroundStyle(DS.ink3)
                     .lineLimit(1)
@@ -1472,6 +1599,105 @@ struct WatchNeedItemRow: View {
                 .lineLimit(1)
         }
         .frame(minHeight: 38)
+    }
+}
+
+private func watchProviderDisplayName(_ provider: String) -> String {
+    switch provider.lowercased() {
+    case "flyai", "fliggy":
+        "飞猪"
+    case "meituan":
+        "美团"
+    case "qunar":
+        "去哪儿"
+    default:
+        provider
+    }
+}
+
+struct TicketReservationNeedRow: View {
+    let item: DomainWatchItem
+
+    private var reservation: ReservationWindow? {
+        item.reservationWindow
+    }
+
+    private var openText: String {
+        guard let opensAt = reservation?.opensAt else { return "开售时间待同步" }
+        return "\(Self.formatReservationDateTime(opensAt)) 开放预约"
+    }
+
+    private var dateText: String {
+        guard let dates = reservation?.bookableDates, !dates.isEmpty else { return "可预约日期待同步" }
+        return "可预约 \(dates.map(Self.formatReservationDate).joined(separator: "、"))"
+    }
+
+    private var channelText: String {
+        reservation?.bookingChannels.first ?? "官方 / 飞猪"
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "ticket")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DS.brandDeep)
+                .frame(width: 28, height: 28)
+                .background(DS.brandTint.opacity(0.74))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text("\(openText) · \(dateText)")
+                    .font(.system(size: 10.8, weight: .medium))
+                    .foregroundStyle(DS.ink3)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Text(channelText)
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(DS.brandDeep)
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 9)
+        .background(DS.brandTint.opacity(0.36))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private static func formatReservationDateTime(_ rawValue: String) -> String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime]
+        guard let date = parser.date(from: rawValue) else {
+            return rawValue
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func formatReservationDate(_ rawValue: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "zh_CN")
+        parser.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: rawValue) else {
+            return rawValue
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: date)
     }
 }
 
@@ -2959,9 +3185,13 @@ struct HomeScreen: View {
     var onDeleteTrip: (String) -> Void = { _ in }
 
     private var visibleTrips: [HomeTripSummary] {
-        guard let upcoming = content.upcoming else { return content.trips }
-        return content.trips.filter { trip in
-            !(trip.title == upcoming.title && trip.subtitle == upcoming.subtitle)
+        content.trips
+    }
+
+    private var shouldShowUpcomingCard: Bool {
+        guard let upcoming = content.upcoming else { return false }
+        return !visibleTrips.contains { trip in
+            trip.title == upcoming.title && trip.subtitle == upcoming.subtitle
         }
     }
 
@@ -2999,7 +3229,16 @@ struct HomeScreen: View {
                             .minimumScaleFactor(0.86)
                     }
 
-                    if let upcoming = content.upcoming {
+                    ForEach(visibleTrips) { trip in
+                        Button {
+                            onOpenTrip(trip.id)
+                        } label: {
+                            HomeTripPostcardCard(trip: trip)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if shouldShowUpcomingCard, let upcoming = content.upcoming {
                         Button(action: onOpenAlbum) {
                             UpcomingTripPostcardCard(upcoming: upcoming)
                         }
@@ -3007,49 +3246,6 @@ struct HomeScreen: View {
                     }
 
                     HomeTripPostcardCard(trip: completedPreviewTrip)
-
-                    if !visibleTrips.isEmpty {
-                        HStack {
-                            SectionLabel("我的旅行")
-                            Spacer()
-                            Button(action: onOpenAllTrips) {
-                                HStack(spacing: 4) {
-                                    Text(content.tripCountText)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .bold))
-                                }
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DS.brandDeep)
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        VStack(spacing: 12) {
-                            ForEach(visibleTrips) { trip in
-                                SwipeDeleteRow(
-                                    onOpen: {
-                                        onOpenTrip(trip.id)
-                                    },
-                                    onDelete: {
-                                        onDeleteTrip(trip.id)
-                                    }
-                                ) {
-                                    if trip.badge == "已完成" {
-                                        HomeTripPostcardCard(trip: trip)
-                                    } else {
-                                        TripRow(
-                                            title: trip.title,
-                                            subtitle: trip.subtitle,
-                                            note: trip.note,
-                                            badge: trip.badge,
-                                            tone: stopToneColor(trip.tone),
-                                            badgeColor: stopToneColor(trip.badgeTone)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, CGFloat(InteractionPrototypeContent.floatingLayerClearance))
@@ -4780,6 +4976,8 @@ struct WatchRuntimeState {
     var plans: [WatchPlan]
     var store: ProductV1DomainStore
     var selectedPlanID: String?
+    var planFilesByPlanID: [String: WatchPlanFileContent]
+    var runStepsByPlanID: [String: [WatchRunStepContent]]
     private var manualRefresh: ManualPriceRefreshService
 
     var dashboard: WatchDashboardContent {
@@ -4788,7 +4986,13 @@ struct WatchRuntimeState {
 
     var selectedContent: WatchScreenContent? {
         guard let plan = selectedPlan else { return nil }
-        return WatchProjectionBuilder().detail(plan: plan, store: store, generatedAt: Self.nowString())
+        return WatchProjectionBuilder().detail(
+            plan: plan,
+            store: store,
+            generatedAt: Self.nowString(),
+            planFile: planFilesByPlanID[plan.id],
+            runSteps: runStepsByPlanID[plan.id] ?? []
+        )
     }
 
     var selectedPlan: WatchPlan? {
@@ -4808,23 +5012,29 @@ struct WatchRuntimeState {
             endDate: "2026-07-15",
             memorySnapshot: ""
         )).trip
-        let builder = WatchPlanBuilder()
-        let kansaiPlan = builder.confirm(builder.enableWatch(for: kansai, categories: [.transportation, .lodging, .tickets]))
-        let hangzhouPlan = builder.confirm(builder.enableWatch(for: hangzhou, categories: [.lodging, .tickets]))
-        let plans = [Self.addReservationWindows(to: kansaiPlan), Self.addReservationWindows(to: hangzhouPlan)]
-        var store = ProductV1DomainStore(watchItems: plans.flatMap(\.items), trips: [kansai, hangzhou])
-        Self.seedWatchData(for: plans, into: &store)
-        for plan in plans {
-            _ = PredictionRefreshService(engine: DefaultForecastEngine()).refresh(
-                plan: plan,
-                store: &store,
-                generatedAt: Self.nowString()
-            )
+        let loop = WatchAgentLoop()
+        let kansaiOutput = loop.startWatch(
+            for: kansai,
+            categories: [.transportation, .lodging, .tickets],
+            now: Self.nowString()
+        )
+        let hangzhouOutput = loop.startWatch(
+            for: hangzhou,
+            categories: [.lodging, .tickets],
+            now: Self.nowString()
+        )
+        let outputs = [kansaiOutput, hangzhouOutput]
+        let plans = outputs.map(\.plan)
+        var store = ProductV1DomainStore(trips: [kansai, hangzhou])
+        for output in outputs {
+            Self.merge(output: output, into: &store)
         }
         return WatchRuntimeState(
             plans: plans,
             store: store,
             selectedPlanID: nil,
+            planFilesByPlanID: Dictionary(uniqueKeysWithValues: outputs.map { ($0.plan.id, $0.planFile) }),
+            runStepsByPlanID: Dictionary(uniqueKeysWithValues: outputs.map { ($0.plan.id, $0.runSteps) }),
             manualRefresh: ManualPriceRefreshService(cooldownSeconds: 60) { item, now in
                 try Self.fetchNow(item: item, now: now)
             }
@@ -4863,21 +5073,55 @@ struct WatchRuntimeState {
     mutating func createPlanFromCurrentTrip(categories: [WatchCategory], frequencyTier: WatchFrequencyTier) {
         let engine = ProductV1PlanningEngine(pathSolver: PathSolver())
         let trip = engine.generateTrip(from: Self.defaultWatchRequest()).trip
-        let builder = WatchPlanBuilder()
-        let plan = Self.addReservationWindows(
-            to: builder.confirm(
-                builder.enableWatch(for: trip, categories: categories),
-                frequencyTier: frequencyTier
-            )
+        createPlan(for: trip, categories: categories, frequencyTier: frequencyTier)
+    }
+
+    mutating func createPlan(for trip: DomainTrip, categories: [WatchCategory], frequencyTier: WatchFrequencyTier) {
+        let output = WatchAgentLoop().startWatch(
+            for: trip,
+            categories: categories,
+            frequencyTier: frequencyTier,
+            now: Self.nowString()
         )
-        plans = plans.filter { $0.id != plan.id } + [plan]
-        store.upsertTrip(trip)
-        for item in plan.items {
-            store.upsertWatchItem(item)
+        let stalePlanIDs = plans
+            .filter { $0.id != output.plan.id && $0.tripID == output.plan.tripID }
+            .map(\.id)
+        plans = [output.plan] + plans.filter { $0.id != output.plan.id && $0.tripID != output.plan.tripID }
+        for planID in stalePlanIDs {
+            planFilesByPlanID[planID] = nil
+            runStepsByPlanID[planID] = nil
         }
-        Self.seedWatchData(for: [plan], into: &store)
-        refreshPrediction(for: plan)
-        selectedPlanID = plan.id
+        Self.merge(output: output, into: &store)
+        planFilesByPlanID[output.plan.id] = output.planFile
+        runStepsByPlanID[output.plan.id] = output.runSteps
+        selectedPlanID = output.plan.id
+    }
+
+    mutating func removePlan(forTripID tripID: String) {
+        let removingPlanIDs = Set(plans.filter { $0.tripID == tripID }.map(\.id))
+        guard !removingPlanIDs.isEmpty else { return }
+        plans.removeAll { removingPlanIDs.contains($0.id) }
+        for planID in removingPlanIDs {
+            planFilesByPlanID[planID] = nil
+            runStepsByPlanID[planID] = nil
+        }
+        if let selectedPlanID, removingPlanIDs.contains(selectedPlanID) {
+            self.selectedPlanID = nil
+        }
+    }
+
+    func hasPlan(forTripID tripID: String) -> Bool {
+        plans.contains { $0.tripID == tripID }
+    }
+
+    func planFile(forTripID tripID: String) -> WatchPlanFileContent? {
+        guard let plan = plans.first(where: { $0.tripID == tripID }) else { return nil }
+        return planFilesByPlanID[plan.id]
+    }
+
+    func runSteps(forTripID tripID: String) -> [WatchRunStepContent] {
+        guard let plan = plans.first(where: { $0.tripID == tripID }) else { return [] }
+        return runStepsByPlanID[plan.id] ?? []
     }
 
     private mutating func refresh(plan: WatchPlan) -> ManualPriceRefreshResult? {
@@ -4896,6 +5140,25 @@ struct WatchRuntimeState {
             store: &store,
             generatedAt: Self.nowString()
         )
+    }
+
+    private static func merge(output: WatchAgentLoopOutput, into store: inout ProductV1DomainStore) {
+        if let trip = output.store.trip(id: output.plan.tripID) {
+            store.upsertTrip(trip)
+        }
+        for item in output.plan.items {
+            store.removeWatchItem(id: item.id)
+            store.upsertWatchItem(item)
+            for point in output.store.pricePoints(forWatch: item.id) {
+                store.appendPricePoint(point)
+            }
+            for point in output.store.availabilityPoints(forWatch: item.id) {
+                store.appendAvailabilityPoint(point)
+            }
+            if let availability = output.store.priceDataAvailability(forWatch: item.id) {
+                store.upsertPriceDataAvailability(availability)
+            }
+        }
     }
 
     private static func addReservationWindows(to plan: WatchPlan) -> WatchPlan {
@@ -5056,12 +5319,29 @@ struct WatchRuntimeState {
 struct WatchScreen: View {
     @Binding var route: TravelAppRoute
     @Binding var runtime: WatchRuntimeState
+    @Binding var productStore: ProductStore
     var onOpenMe: () -> Void = {}
     @State private var selectedItem: WatchContentItem?
     @State private var isShowingAddWatch = false
     @State private var refreshCooldownRemaining = 0
     @State private var statusText = "增量自动同步中"
     @State private var didApplyDebugLaunch = false
+
+    private var addWatchTripCandidates: [WatchAddTripCandidate] {
+        _ = productStore.watchItemsRevision
+        return productStore.trips.map { trip in
+            let destinations = trip.destinations.isEmpty ? trip.origin : trip.destinations.joined(separator: " · ")
+            return WatchAddTripCandidate(
+                id: trip.id,
+                title: trip.title,
+                subtitle: trip.subtitle,
+                note: "\(trip.days.count) 天 · \(destinations)",
+                categories: productStore.suggestedWatchCategories(forTripID: trip.id),
+                isWatchEnabled: productStore.watchItems(forTripID: trip.id).contains(where: \.isActive)
+            )
+        }
+        .filter { !$0.isWatchEnabled }
+    }
 
     var body: some View {
         PrototypeShell {
@@ -5084,12 +5364,18 @@ struct WatchScreen: View {
             .presentationDetents([.large])
         }
         .sheet(isPresented: $isShowingAddWatch) {
-            WatchAddSheet { categories, frequencyTier in
-                runtime.createPlanFromCurrentTrip(categories: categories, frequencyTier: frequencyTier)
+            WatchAddFlowSheet(candidates: addWatchTripCandidates) { tripID, categories, frequencyTier in
+                createWatchPlan(forTripID: tripID, categories: categories, frequencyTier: frequencyTier)
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
-        .onAppear(perform: applyDebugLaunchIfNeeded)
+        .onChange(of: productStore.watchItemsRevision) { _, _ in
+            syncRuntimeFromProductStore()
+        }
+        .onAppear {
+            syncRuntimeFromProductStore()
+            applyDebugLaunchIfNeeded()
+        }
     }
 
     private func folderContent(_ dashboard: WatchDashboardContent) -> some View {
@@ -5153,6 +5439,10 @@ struct WatchScreen: View {
             .background(DS.brand)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
+            if let planFile = content.planFile {
+                WatchPlanFileCard(file: planFile, steps: content.runSteps)
+            }
+
             VStack(spacing: 12) {
                 ForEach(content.items) { item in
                     Button {
@@ -5192,6 +5482,7 @@ struct WatchScreen: View {
                 }
                 Spacer()
                 Button {
+                    syncRuntimeFromProductStore()
                     isShowingAddWatch = true
                 } label: {
                     IconButton(systemName: "plus")
@@ -5209,6 +5500,42 @@ struct WatchScreen: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(DS.ink3)
             }
+        }
+    }
+
+    private func createWatchPlan(forTripID tripID: String, categories: [WatchCategory], frequencyTier: WatchFrequencyTier) {
+        let selectedCategories = Array(Set(categories)).sorted()
+        let resolvedCategories = selectedCategories.isEmpty ? productStore.suggestedWatchCategories(forTripID: tripID) : selectedCategories
+        productStore.enableWatch(forTripID: tripID, categories: resolvedCategories)
+        if let trip = productStore.domainTrip(forTripID: tripID) {
+            runtime.createPlan(for: trip, categories: resolvedCategories, frequencyTier: frequencyTier)
+            statusText = "已添加 \(trip.title)"
+        }
+    }
+
+    private func syncRuntimeFromProductStore() {
+        let previousSelection = runtime.selectedPlanID
+        let productTripIDs = Set(productStore.trips.map(\.id))
+        let activeTripIDs = Set(productStore.trips.compactMap { trip -> String? in
+            let items = productStore.watchItems(forTripID: trip.id)
+            return items.contains(where: \.isActive) ? trip.id : nil
+        })
+        for plan in runtime.plans where productTripIDs.contains(plan.tripID) && !activeTripIDs.contains(plan.tripID) {
+            runtime.removePlan(forTripID: plan.tripID)
+        }
+        for trip in productStore.trips where !runtime.hasPlan(forTripID: trip.id) {
+            guard activeTripIDs.contains(trip.id) else { continue }
+            runtime.createPlan(
+                for: trip,
+                categories: productStore.suggestedWatchCategories(forTripID: trip.id),
+                frequencyTier: .every6h
+            )
+        }
+        if let previousSelection,
+           runtime.plans.contains(where: { $0.id == previousSelection }) {
+            runtime.selectedPlanID = previousSelection
+        } else if previousSelection != nil {
+            runtime.selectedPlanID = nil
         }
     }
 
@@ -5306,6 +5633,84 @@ struct WatchFolderCard: View {
     }
 }
 
+struct WatchPlanFileCard: View {
+    let file: WatchPlanFileContent
+    let steps: [WatchRunStepContent]
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 11) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(DS.brandDeep)
+                    .frame(width: 38, height: 38)
+                    .background(DS.brandTint.opacity(0.72))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.fileName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                    Text("\(steps.count) 步 Agent Loop · 飞猪查询")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DS.ink3)
+                }
+                Spacer()
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(DS.ink2)
+                        .frame(width: 34, height: 34)
+                        .background(DS.paper.opacity(0.72))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(steps) { step in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: step.status == "done" ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(step.status == "done" ? DS.sage : DS.terra)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(step.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(DS.ink)
+                            Text(step.detail)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(DS.ink3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            if isExpanded {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(file.json)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(DS.ink2)
+                        .padding(12)
+                        .frame(minWidth: 320, alignment: .leading)
+                }
+                .background(DS.paper.opacity(0.78))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DS.hairline.opacity(0.8)))
+            }
+        }
+        .padding(14)
+        .background(DS.card)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.hairline))
+    }
+}
+
 struct WatchMonitorCard: View {
     let item: WatchContentItem
 
@@ -5328,6 +5733,13 @@ struct WatchMonitorCard: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(DS.ink3)
                 Badge(title: item.tag, color: itemColor)
+                if let reservation = item.reservation {
+                    Text(reservation.opensAtText ?? reservation.availableDatesText)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(DS.brandDeep)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Spacer(minLength: 8)
@@ -5515,15 +5927,145 @@ struct WatchItemDetailSheet: View {
     }
 }
 
-struct WatchAddSheet: View {
-    var onCreate: ([WatchCategory], WatchFrequencyTier) -> Void = { _, _ in }
+struct WatchAddTripCandidate: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let note: String
+    let categories: [WatchCategory]
+    let isWatchEnabled: Bool
+}
+
+struct WatchAddFlowSheet: View {
+    let candidates: [WatchAddTripCandidate]
+    var onCreate: (String, [WatchCategory], WatchFrequencyTier) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: Set<WatchCategory> = [.transportation, .lodging, .tickets]
-    @State private var selectedFrequency: WatchFrequencyTier = .every6h
+    @State private var selectedTrip: WatchAddTripCandidate?
+
+    var body: some View {
+        Group {
+            if let selectedTrip {
+                WatchAddSheet(
+                    initialCategories: selectedTrip.categories,
+                    tripTitle: selectedTrip.title
+                ) { categories, frequencyTier in
+                    onCreate(selectedTrip.id, categories, frequencyTier)
+                }
+            } else {
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("选择要开启盯盘的行程")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(DS.ink)
+
+                        if candidates.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundStyle(DS.brandDeep)
+                                Text("暂无可添加的行程")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(DS.ink)
+                                Text("已有攻略且尚未开启盯盘的行程会显示在这里。")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(DS.ink3)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .background(DS.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+                        } else {
+                            VStack(spacing: 12) {
+                                ForEach(candidates) { candidate in
+                                    Button {
+                                        selectedTrip = candidate
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "map")
+                                                .font(.system(size: 20, weight: .semibold))
+                                                .foregroundStyle(DS.brandDeep)
+                                                .frame(width: 48, height: 48)
+                                                .background(DS.brandTint)
+                                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(candidate.title)
+                                                    .font(.system(size: 17, weight: .semibold))
+                                                    .foregroundStyle(DS.ink)
+                                                    .lineLimit(1)
+                                                Text(candidate.subtitle)
+                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .foregroundStyle(DS.ink3)
+                                                    .lineLimit(1)
+                                                Text(candidate.note)
+                                                    .font(.system(size: 12.5, weight: .semibold))
+                                                    .foregroundStyle(DS.brandDeep)
+                                                    .lineLimit(1)
+                                            }
+
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 16, weight: .bold))
+                                                .foregroundStyle(DS.ink3)
+                                        }
+                                        .padding(14)
+                                        .background(DS.card)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.hairline))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Spacer()
+                    }
+                    .padding(22)
+                    .background(DS.paper)
+                    .navigationTitle("添加盯盘")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("关闭") { dismiss() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct WatchAddSheet: View {
+    var onCreate: ([WatchCategory], WatchFrequencyTier) -> Void
+    private let tripTitle: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<WatchCategory>
+    @State private var selectedFrequency: WatchFrequencyTier
+
+    init(
+        initialCategories: [WatchCategory] = [.transportation, .lodging, .tickets],
+        tripTitle: String? = nil,
+        initialFrequency: WatchFrequencyTier = .every6h,
+        onCreate: @escaping ([WatchCategory], WatchFrequencyTier) -> Void = { _, _ in }
+    ) {
+        let categories = initialCategories.isEmpty ? [.transportation, .lodging, .tickets] : initialCategories
+        self.tripTitle = tripTitle
+        self.onCreate = onCreate
+        _selected = State(initialValue: Set(categories))
+        _selectedFrequency = State(initialValue: initialFrequency)
+    }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 18) {
+                if let tripTitle {
+                    Text(tripTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.brandDeep)
+                        .lineLimit(1)
+                }
+
                 Text("选择要新增的盯盘类型")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(DS.ink)
