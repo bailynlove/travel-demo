@@ -777,6 +777,116 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertNil(session.messages[1].generationError)
     }
 
+    /// #125 — the search-task prompt teaches the model the flypig search
+    /// protocol: a contract distinguishing `poi` vs `guide` categories, concrete
+    /// examples for both, and an explicit ban on inventing API keys/endpoints/tool
+    /// calls/flypig CLI. A Guangzhou two-day food-walk + sunset request then yields
+    /// usable flypig-searchable tasks that preserve destination, category, and the
+    /// food/sunset preferences across both category types.
+    func testSearchTaskPromptTeachesFlypigProtocolWithPoiAndGuideExamples() async throws {
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(),
+            "攻略摘要：广州两日把美食漫步与浪漫日落串起来。",
+            "```json\n\(albumJSON(title: "广州美食日落两日"))\n```"
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "gz-food", title: "广州美食漫步", snippet: "西关老字号轻食。", source: "flyai")
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(
+            from: planRequest(destinations: ["广州"]),
+            mode: .quick,
+            store: store
+        )
+
+        let prompts = await engine.prompts
+        let searchTaskPrompt = try XCTUnwrap(prompts.first?.system, "search-task prompt is the first node")
+
+        // #125 — a concise flypig search contract naming the supported fields and
+        // the two category intents.
+        XCTAssertTrue(searchTaskPrompt.contains("query"), "contract names the query field")
+        XCTAssertTrue(searchTaskPrompt.contains("destination"), "contract names the destination field")
+        XCTAssertTrue(searchTaskPrompt.contains("category"), "contract names the category field")
+        XCTAssertTrue(searchTaskPrompt.contains("poi"), "contract describes the poi category")
+        XCTAssertTrue(searchTaskPrompt.contains("guide"), "contract describes the guide category")
+        XCTAssertTrue(
+            searchTaskPrompt.contains("餐厅") || searchTaskPrompt.contains("景点") || searchTaskPrompt.contains("日落"),
+            "contract explains poi covers places/restaurants/attractions/sunset spots"
+        )
+
+        // #125 — concrete examples for both poi and guide tasks carrying destination
+        // and preference context (not bare "..." placeholders).
+        XCTAssertTrue(searchTaskPrompt.contains("\"category\":\"poi\""), "prompt includes a concrete poi example")
+        XCTAssertTrue(searchTaskPrompt.contains("\"category\":\"guide\""), "prompt includes a concrete guide example")
+
+        // #125 — the model is told not to invent API keys, endpoints, tool calls,
+        // or direct flypig CLI usage.
+        XCTAssertTrue(searchTaskPrompt.contains("API key") || searchTaskPrompt.contains("api key"), "prompt forbids inventing API keys")
+        XCTAssertTrue(searchTaskPrompt.contains("endpoint"), "prompt forbids inventing endpoints")
+        XCTAssertTrue(searchTaskPrompt.contains("flypig"), "prompt references the flypig skill boundary")
+    }
+
+    /// #125 — a Guangzhou two-day food-walk + romantic-sunset request produces
+    /// useful flypig-searchable tasks spanning poi (food/sunset) and guide
+    /// (route/strategy), preserving destination and category.
+    func testGuangzhouFoodWalkSunsetRequestProducesPoiAndGuideTasks() async throws {
+        let firstNodeResponse = """
+        ```json
+        {
+          "searchTasks": [
+            { "query": "广州西关美食漫步 老字号轻食", "destination": "广州", "category": "poi", "limit": 3 },
+            { "query": "广州情侣浪漫日落观景点 珠江傍晚", "destination": "广州", "category": "poi", "limit": 3 },
+            { "query": "广州两日美食与日落路线规划 情侣", "destination": "广州", "category": "guide", "limit": 2 }
+          ]
+        }
+        ```
+        """
+        let guideSummary = "攻略摘要：傍晚珠江日落，西关美食漫步串成两日慢游。"
+        let engine = ScriptedLLMEngine(responses: [
+            firstNodeResponse,
+            guideSummary,
+            "```json\n\(albumJSON(title: "广州美食日落两日"))\n```"
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "gz-food", title: "西关美食", snippet: "老字号轻食。", source: "flyai"),
+            SearchSkillResult(id: "gz-sunset", title: "珠江日落", snippet: "情侣傍晚观景。", source: "flyai"),
+            SearchSkillResult(id: "gz-route", title: "广州两日路线", snippet: "美食日落串联。", source: "flyai")
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(
+            from: planRequest(destinations: ["广州"]),
+            mode: .quick,
+            store: store
+        )
+
+        let requests = await searchClient.requests
+        XCTAssertEqual(requests.count, 3, "Guangzhou food-walk + sunset yields poi + guide tasks")
+
+        // Destination preserved across every task.
+        XCTAssertTrue(requests.allSatisfy { $0.destination == "广州" }, "destination is preserved in every search task")
+
+        // Both category intents are present and carry the food/sunset preferences.
+        let categories = requests.map(\.category)
+        XCTAssertTrue(categories.contains("poi"), "a poi task covers places/food/sunset spots")
+        XCTAssertTrue(categories.contains("guide"), "a guide task covers route/strategy")
+        let combinedQueries = requests.map(\.query).joined(separator: " ")
+        XCTAssertTrue(combinedQueries.contains("美食"), "food preference is preserved")
+        XCTAssertTrue(combinedQueries.contains("日落"), "sunset preference is preserved")
+
+        XCTAssertEqual(session.messages[1].album?.title, "广州美食日落两日")
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
     /// Live fast-planning output may omit the `searchTasks` envelope and return a
     /// top-level array of task objects, followed by another draft object. The loop
     /// should treat the first valid array as the search-task payload and continue.

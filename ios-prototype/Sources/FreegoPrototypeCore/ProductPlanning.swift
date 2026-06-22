@@ -1245,9 +1245,24 @@ public struct FastPlanningAgentLoop: Sendable {
         天数：\(request.tripDayCount)
         主题：\(themes)
         偏好：\(request.freeText)
+
+        你不直接联网，不调用任何 API key、endpoint、工具函数或 flypig CLI；你只输出结构化搜索任务，Swift 会读取后交给后端 flypig 搜索 skill 执行。禁止编造 API key、endpoint 或直接工具调用。
+
+        flypig 搜索任务契约 —— 每个任务对象字段：
+        - query：搜索词，结合目的地与偏好，尽量具体可被搜索引擎检索。
+        - destination：目的地（单个城市/区域名），无明确目的地时留空字符串。
+        - category：搜索意图，只能是 "poi" 或 "guide"。
+          · poi：地点、餐厅、景点、日落点等可定位的兴趣点。
+          · guide：行程、路线、主题、攻略策略类问题。
+        - limit：希望返回的条数，默认 3。
+
+        示例（请根据本次目的地与偏好改写 query，不要照抄）：
+        poi：{"query":"广州西关美食漫步 老字号轻食","destination":"广州","category":"poi","limit":3}
+        poi：{"query":"广州情侣浪漫日落观景点 珠江傍晚","destination":"广州","category":"poi","limit":3}
+        guide：{"query":"广州两日美食与日落路线规划 情侣","destination":"广州","category":"guide","limit":2}
+
         不要输出思考过程，直接输出一个完整、真实 JSON 对象：{"searchTasks":[{"query":"...","destination":"...","category":"poi","limit":3}]}。
         不要把 JSON 包成字符串，不要转义双引号；禁止输出 {\"searchTasks\":...} 这种转义 JSON。
-        Swift 会读取这个 JSON 并调用 flypig 搜索 skill；你不要编造 API key、endpoint 或直接工具调用。
         """
     }
 

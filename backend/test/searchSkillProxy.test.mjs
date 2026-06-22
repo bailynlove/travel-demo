@@ -374,3 +374,36 @@ test('surfaces invalid provider credentials as a structured configuration error'
   assert.equal(res.body.error, 'search_provider_auth_failed');
   assert.equal(res.body.llmInference, false);
 });
+
+// #122 — release-readiness: the /search response must never echo provider
+// credentials back to the iOS app, even when the backend env carries a real
+// FlyAI apikey. The key lives in the FlyAI CLI config, not the response body.
+test('search response never leaks the FlyAI apikey or credential fields', async () => {
+  const secret = 'sk-flyai-super-secret-do-not-leak';
+  const provider = createConfiguredSearchProvider({
+    env: { FLYAI_CLI_PATH: 'flyai', FLYAI_API_KEY: secret },
+    runFlyAI: async ({ env }) => {
+      // The provider seam forwards env to the CLI but must not embed the key
+      // in any value that could be normalized into the response.
+      return [
+        {
+          id: 'gz-food',
+          title: '广州美食漫步',
+          snippet: '西关老字号轻食。',
+          source: 'fliggy'
+        }
+      ];
+    }
+  });
+
+  const res = await handleSearchSkillRequest(
+    { provider },
+    { query: '广州 美食', destination: '广州', category: 'poi', limit: 3 }
+  );
+
+  assert.equal(res.status, 200);
+  const body = JSON.stringify(res.body);
+  assert.equal(body.includes(secret), false, 'response body must not contain the apikey');
+  assert.equal(body.toLowerCase().includes('apikey'), false, 'response body must not contain an apiKey field');
+  assert.equal(body.includes('FLYAI_API_KEY'), false, 'response body must not echo the env var name');
+});
