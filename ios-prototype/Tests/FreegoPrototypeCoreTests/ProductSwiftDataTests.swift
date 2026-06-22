@@ -111,6 +111,39 @@ final class ProductSwiftDataTests: XCTestCase {
         XCTAssertTrue(items.allSatisfy(\.isActive))
     }
 
+    func testProductStoreEnableWatchCreatesOnlySelectedCategoryItems() throws {
+        let repository = try SwiftDataTripRepository(inMemory: true)
+        let store = ProductStore(repository: repository, seedOnEmpty: false)
+        let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["成都"], startDate: "2026-06-24"))
+        _ = store.ingest(output)
+
+        store.enableWatch(forTripID: output.trip.id, categories: [.transportation])
+
+        let items = store.watchItems(forTripID: output.trip.id)
+        XCTAssertEqual(items.map(\.kind), [.flight])
+        XCTAssertTrue(items.allSatisfy(\.isActive))
+    }
+
+    func testProductStoreEnableWatchOnlyReactivatesSelectedCategoriesFromExistingCandidates() throws {
+        let repository = try SwiftDataTripRepository(inMemory: true)
+        let store = ProductStore(repository: repository, seedOnEmpty: false)
+        let output = ProductV1PlanningEngine(pathSolver: PathSolver()).generateTrip(from: request(destinations: ["大阪", "京都"], startDate: "2026-06-24"))
+        _ = store.ingest(output)
+        let allCategoryPlan = WatchPlanBuilder().confirm(
+            WatchPlanBuilder().enableWatch(for: output.trip, categories: [.transportation, .lodging, .tickets])
+        )
+        for item in allCategoryPlan.items {
+            try repository.saveWatchItem(item, tripID: output.trip.id)
+        }
+        try repository.setWatchItemsActive(tripID: output.trip.id, enabled: false)
+
+        store.enableWatch(forTripID: output.trip.id, categories: [.transportation])
+
+        let items = store.watchItems(forTripID: output.trip.id)
+        XCTAssertEqual(items.filter(\.isActive).map(\.kind), [.flight])
+        XCTAssertTrue(items.filter { $0.kind != .flight }.allSatisfy { !$0.isActive })
+    }
+
     func testRepositorySavesAndLoadsTripRoundTrip() throws {
         let repo = try SwiftDataTripRepository(inMemory: true)
         let trip = sampleTrip()
@@ -210,7 +243,7 @@ final class ProductSwiftDataTests: XCTestCase {
         store.deleteTrip(id: firstVisibleID)
         let home = store.homeContent(fallback: ProductDataStore.bundled.home, limit: 2)
 
-        XCTAssertEqual(home.trips.map(\.title), ["苏州", "南京"])
+        XCTAssertEqual(home.trips.map(\.title), ["苏州", "杭州"])
         XCTAssertEqual(home.tripCountText, "全部 2")
     }
 

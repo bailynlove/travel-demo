@@ -192,7 +192,7 @@ function formatMoney(price) {
 function providerDisplayName(provider) {
   switch (provider) {
     case 'flyai':
-      return 'FlyAI / 飞猪';
+      return '飞猪';
     case 'fliggy':
       return '飞猪';
     case 'meituan':

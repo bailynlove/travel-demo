@@ -57,7 +57,17 @@ public enum WatchItemExtractor {
                 title: "\(trip.origin) → \(trip.destinations.first ?? "目的地")",
                 targetPriceCents: 45_000,
                 currentPriceCents: 43_800,
-                providerRef: .init(provider: "fliggy", externalID: "\(trip.origin)-\(trip.destinations.first ?? "destination")-\(trip.startDate)"),
+                providerRef: .init(
+                    provider: "flyai",
+                    externalID: "\(trip.origin)-\(trip.destinations.first ?? "destination")-\(trip.startDate)",
+                    kind: "flight",
+                    query: [
+                        "origin": trip.origin,
+                        "destination": trip.destinations.first ?? "目的地",
+                        "depDate": trip.startDate,
+                        "sortType": "3"
+                    ]
+                ),
                 isActive: true
             )
         ]
@@ -73,24 +83,66 @@ public enum WatchItemExtractor {
                 title: lodging.place.name,
                 targetPriceCents: 180_000,
                 currentPriceCents: 186_000,
-                providerRef: .init(provider: "meituan", externalID: lodging.place.id),
+                providerRef: .init(
+                    provider: "flyai",
+                    externalID: lodging.place.id,
+                    kind: "lodging",
+                    query: [
+                        "destName": trip.destinations.first ?? lodging.place.name,
+                        "keyWords": lodging.place.name,
+                        "checkInDate": trip.startDate,
+                        "checkOutDate": trip.endDate,
+                        "sort": "price_asc"
+                    ]
+                ),
                 isActive: true
             ))
         }
 
         if selected.contains(.tickets), let ticket = trip.days.flatMap(\.stops).first(where: { $0.budgetCents != nil && $0.kind == .attraction }) {
+            let visitDate = trip.days.first(where: { day in
+                day.stops.contains(where: { $0.id == ticket.id })
+            })?.date ?? trip.startDate
             items.append(.init(
                 id: "ticket-\(scope)-\(ticket.place.id)",
                 kind: .ticket,
                 title: "\(ticket.place.name)门票",
                 targetPriceCents: ticket.budgetCents,
                 currentPriceCents: ticket.budgetCents,
-                providerRef: .init(provider: "meituan", externalID: ticket.place.id),
-                isActive: true
+                providerRef: .init(
+                    provider: "flyai",
+                    externalID: ticket.place.id,
+                    kind: "ticket",
+                    query: [
+                        "cityName": trip.destinations.first ?? ticket.place.name,
+                        "keyword": ticket.place.name
+                    ]
+                ),
+                isActive: true,
+                reservationWindow: .init(
+                    opensAt: reservationOpenTime(for: visitDate),
+                    closesAt: nil,
+                    bookableDates: [visitDate],
+                    bookingChannels: ["飞猪", "官方预约渠道"],
+                    source: "provider",
+                    deepLink: "https://www.fliggy.com"
+                )
             ))
         }
 
         return items
+    }
+
+    private static func reservationOpenTime(for visitDate: String) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: visitDate),
+              let openDate = formatter.calendar.date(byAdding: .day, value: -7, to: date) else {
+            return "\(visitDate)T20:00:00+08:00"
+        }
+        return "\(formatter.string(from: openDate))T20:00:00+08:00"
     }
 }
 
@@ -429,7 +481,7 @@ public final class ProductStore {
     public func refresh() {
         trips = (try? repository.allTrips()) ?? []
         if currentTripID == nil || !trips.contains(where: { $0.id == currentTripID }) {
-            currentTripID = trips.first?.id
+            currentTripID = trips.last?.id
         }
         if let id = currentTripID,
            let projection = try? repository.tripNowProjection(id: id, albumThemeColorToken: albumToken) {
@@ -496,6 +548,33 @@ public final class ProductStore {
         }
         watchItemsRevision += 1
         refresh()
+    }
+
+    public func enableWatch(forTripID id: String, categories: [WatchCategory]) {
+        guard let trip = try? repository.loadTrip(id: id) else { return }
+        let normalizedCategories = categories.normalizedWatchCategories()
+        let draft = WatchPlanBuilder().enableWatch(
+            for: trip,
+            categories: normalizedCategories.isEmpty ? Self.watchCategories(for: trip) : normalizedCategories
+        )
+        let plan = WatchPlanBuilder().confirm(draft)
+        try? repository.setWatchItemsActive(tripID: id, enabled: false)
+        for item in plan.items {
+            try? repository.saveWatchItem(item, tripID: id)
+        }
+        watchItemsRevision += 1
+        refresh()
+    }
+
+    public func domainTrip(forTripID id: String) -> DomainTrip? {
+        try? repository.loadTrip(id: id)
+    }
+
+    public func suggestedWatchCategories(forTripID id: String) -> [WatchCategory] {
+        guard let trip = try? repository.loadTrip(id: id) else {
+            return [.transportation, .lodging, .tickets]
+        }
+        return Self.watchCategories(for: trip)
     }
 
     private static func watchCategories(for trip: DomainTrip) -> [WatchCategory] {
@@ -566,10 +645,11 @@ public final class ProductStore {
     }
 
     public func tripSummaries(limit: Int? = nil) -> [HomeTripSummary] {
+        let orderedTrips = tripsForHomeCards()
         let source = if let limit {
-            Array(trips.prefix(max(0, limit)))
+            Array(orderedTrips.prefix(max(0, limit)))
         } else {
-            trips
+            orderedTrips
         }
         return source.map { tripSummary(for: $0) }
     }
@@ -668,6 +748,18 @@ public final class ProductStore {
 
     private func startOfDay(_ date: Date) -> Date {
         Calendar(identifier: .gregorian).startOfDay(for: date)
+    }
+
+    private func tripsForHomeCards() -> [DomainTrip] {
+        let sorted = trips.sorted { lhs, rhs in
+            let lhsDate = Self.tripDateFormatter.date(from: lhs.startDate) ?? .distantPast
+            let rhsDate = Self.tripDateFormatter.date(from: rhs.startDate) ?? .distantPast
+            if lhs.id == currentTripID { return true }
+            if rhs.id == currentTripID { return false }
+            if lhsDate != rhsDate { return lhsDate > rhsDate }
+            return lhs.id > rhs.id
+        }
+        return sorted
     }
 
     private func tripSummary(for trip: DomainTrip) -> HomeTripSummary {

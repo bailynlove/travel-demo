@@ -39,7 +39,7 @@
 
 /* Begin PBXFileReference section */
 		184C81882FD69D860078CBA4 /* MNN.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MNN.framework; path = Frameworks/MNN.framework; sourceTree = "<group>"; };
-		18732AF52FE80B1A009D31F5 /* Qwen3-5-2B */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Qwen3-5-2B"; path = "../../../2-Area/ai-tools/MNN/transformers/llm/export/Qwen3-5-2B"; sourceTree = "<group>"; };
+		18732AF52FE80B1A009D31F5 /* Qwen3-5-2B */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Qwen3-5-2B"; path = "../../MNN/transformers/llm/export/Qwen3-5-2B"; sourceTree = "<group>"; };
 		188BEFF32FD6C5580048B573 /* MNNLLMBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MNNLLMBridge.h; sourceTree = "<group>"; };
 		188BEFF42FD6C5580048B573 /* MNNLLMBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MNNLLMBridge.mm; sourceTree = "<group>"; };
 		188BEFF52FD6C5580048B573 /* MNNLLMEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MNNLLMEngine.swift; sourceTree = "<group>"; };
@@ -235,7 +235,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BEECA4EA2FE2D1660044CB58 /* Qwen3-5-2B in Resources */,
 				A10F00012FE3000000000008 /* Assets.xcassets in Resources */,
 				A10F00012FE3000000000001 /* freego-penguin-cutout.png in Resources */,
 				A10F00012FE3000000000002 /* freego-complete-stamp.png in Resources */,

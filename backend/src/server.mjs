@@ -54,7 +54,7 @@ export function createServer({
       if (req.method === 'POST' && url.pathname === '/watch/refresh-now') {
         const body = await readJSON(req);
         const result = await refreshNow({
-          watchItems,
+          watchItems: body.watchItems ?? watchItems,
           registry,
           now: clock(),
           syncStore

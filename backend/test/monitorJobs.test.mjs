@@ -17,28 +17,29 @@ test('creates one MonitorJob per WatchItem and clamps frequency by ProviderQuota
     watchPlan,
     provider: 'flyai',
     dateWindow: { startDate: '2026-06-19', endDate: '2026-06-29' },
-    frequencyTier: 'every1h',
-    providerQuota: { minIntervalMinutes: 90 },
+    frequencyTier: 'every3h',
+    providerQuota: { minIntervalMinutes: 240 },
     notificationPolicy: { targetDropPercent: 3, availabilityEscalation: true }
   });
 
   assert.equal(jobs.length, 2);
   assert.deepEqual(jobs.map((job) => job.watchItemID), ['flight-sha-kix', 'ticket-usj']);
   assert.equal(new Set(jobs.map((job) => job.id)).size, 2);
-  assert.equal(jobs[0].requestedFrequencyMinutes, 60);
-  assert.equal(jobs[0].effectiveFrequencyMinutes, 90);
+  assert.equal(jobs[0].requestedFrequencyMinutes, 180);
+  assert.equal(jobs[0].effectiveFrequencyMinutes, 240);
   assert.deepEqual(jobs[0].dateWindow, { startDate: '2026-06-19', endDate: '2026-06-29' });
   assert.deepEqual(jobs[0].notificationPolicy, { targetDropPercent: 3, availabilityEscalation: true });
 });
 
-test('supports user-selected 12h, 6h, and 1h monitor frequencies', () => {
+test('supports user-selected 12h, 6h, and 3h monitor frequencies', () => {
   assert.equal(frequencyMinutesForTier('every12h'), 720);
   assert.equal(frequencyMinutesForTier('every6h'), 360);
+  assert.equal(frequencyMinutesForTier('every3h'), 180);
   assert.equal(frequencyMinutesForTier('every1h'), 60);
 
   assert.equal(frequencyMinutesForTier('low'), 720);
   assert.equal(frequencyMinutesForTier('standard'), 360);
-  assert.equal(frequencyMinutesForTier('high'), 60);
+  assert.equal(frequencyMinutesForTier('high'), 180);
 });
 
 test('monitor tick appends typed WatchDataFile records that can be pulled incrementally', async () => {

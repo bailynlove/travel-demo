@@ -526,12 +526,14 @@ private struct CreateWatchItemArguments: Codable {
     let currentPriceCents: Int?
     let providerRef: SourceRef
     let isActive: Bool
+    let reservationWindow: ReservationWindow?
 
     func makeWatchItem() -> DomainWatchItem {
         DomainWatchItem(
             id: id, kind: kind, title: title,
             targetPriceCents: targetPriceCents, currentPriceCents: currentPriceCents,
-            providerRef: providerRef, isActive: isActive
+            providerRef: providerRef, isActive: isActive,
+            reservationWindow: reservationWindow
         )
     }
 }
