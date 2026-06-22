@@ -19,8 +19,8 @@ function Sheen({ radius }) {
 
 // ── 进行中 · 类播放条（可左右滑动切换事件：行程中 ↔ 盯盘中）────────────────
 const EVENTS = {
-  trip: { key: 'trip', icon: 'mountain', tone: 'sage', tag: '行程中', tagColor: 'var(--brand)',
-    title: '关西の初夏 · 第 3 天', sub: '下一站 伏见稻荷大社 · 电车 18 分', cta: 'navigation', prog: 0.62 },
+  trip: { key: 'trip', icon: 'mountain', tone: 'sage', tag: '行程中', tagColor: 'var(--brand-deep)',
+    title: '滇西环线 · 第 3 天', sub: '下一站 蓝月谷 · 车程 18 分', cta: 'navigation', prog: 0.62 },
   watch: { key: 'watch', icon: 'plane', tone: 'terra', tag: '盯盘中', tagColor: 'var(--terra)',
     title: '上海 → 大阪 · ¥438', sub: '较昨日 ↓ ¥220 · 建议下单', cta: 'gauge', prog: 0.34 },
 };
@@ -64,7 +64,7 @@ function InProgressBar({ events = ['trip', 'watch'], index = 0, setIndex, onOpen
         transition: g.current.on ? 'none' : 'transform .3s cubic-bezier(.32,.72,0,1), opacity .3s' }}>
         <Photo label="" height={42} radius={12} tone={d.tone} style={{ width: 42, flexShrink: 0 }}>
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={d.icon} size={19} color="oklch(0.32 0.03 60 / 0.7)" stroke={2} />
+            <Icon name={d.icon} size={19} color="var(--ink-2)" stroke={2} />
           </div>
         </Photo>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -109,8 +109,8 @@ function GlassDock({ active = 'home', onTab, onPlan }) {
           return (
             <button key={t.key} onClick={() => onTab && onTab(t.key)} style={{ flex: 1, height: '100%', border: 'none', background: 'transparent',
               display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, cursor: 'pointer', fontFamily: 'var(--sans)' }}>
-              <Icon name={t.icon} size={23} color={on ? 'var(--brand)' : 'var(--ink-3)'} stroke={on ? 2.2 : 1.8} />
-              <span style={{ fontSize: 10.5, fontWeight: on ? 700 : 500, color: on ? 'var(--brand)' : 'var(--ink-3)' }}>{t.label}</span>
+              <Icon name={t.icon} size={23} color={on ? 'var(--brand-deep)' : 'var(--ink-3)'} stroke={on ? 2.2 : 1.8} />
+              <span style={{ fontSize: 10.5, fontWeight: on ? 700 : 500, color: on ? 'var(--brand-deep)' : 'var(--ink-3)' }}>{t.label}</span>
             </button>
           );
         })}
@@ -120,13 +120,13 @@ function GlassDock({ active = 'home', onTab, onPlan }) {
         display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', ...GLASS,
         background: 'color-mix(in oklch, var(--brand) 16%, oklch(0.99 0.006 80 / 0.5))' }}>
         <Sheen radius={31} />
-        <Icon name="planRoute" size={27} color="var(--brand-deep)" stroke={2} />
+        <Icon name="paperPlaneFill" size={26} color="var(--brand-deep)" stroke={1.8} />
       </button>
     </div>
   );
 }
 
-// ── 对话输入坞（规划 圆钮展开后）：返回主页 圆 + 对话输入框 ──────────────
+// ── 生成坞（规划 圆钮展开后）：返回主页 圆 + 生成行程 ──────────────
 function ChatDock({ onHome, onSend }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
@@ -135,17 +135,13 @@ function ChatDock({ onHome, onSend }) {
         <Sheen radius={29} />
         <Icon name="home" size={23} color="var(--ink)" stroke={2} />
       </button>
-      <div style={{ position: 'relative', flex: 1, height: 58, borderRadius: 29, padding: '0 8px 0 18px',
-        display: 'flex', alignItems: 'center', gap: 10, overflow: 'hidden', ...GLASS }}>
-        <Sheen radius={29} />
-        <Icon name="sparkles" size={19} color="var(--brand-deep)" stroke={1.9} />
-        <span style={{ flex: 1, fontSize: 14.5, color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>拿不定主意？直接对话</span>
-        <button onClick={onSend} style={{ width: 42, height: 42, borderRadius: 21, border: 'none', flexShrink: 0,
-          background: 'var(--brand)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-          boxShadow: '0 4px 12px color-mix(in oklch, var(--brand) 40%, transparent)' }}>
-          <Icon name="arrowRight" size={20} color="#fff" stroke={2.3} />
-        </button>
-      </div>
+      <button onClick={onSend} style={{ position: 'relative', flex: 1, height: 62, borderRadius: 31, border: 'none',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, overflow: 'hidden',
+        background: 'var(--brand)', color: 'var(--brand-on)', cursor: 'pointer',
+        boxShadow: '0 5px 12px color-mix(in oklch, var(--brand) 32%, transparent)', fontFamily: 'var(--sans)' }}>
+        <Icon name="sparkles" size={18} color="var(--brand-on)" stroke={2.1} />
+        <span style={{ fontSize: 16, fontWeight: 700 }}>生成行程</span>
+      </button>
     </div>
   );
 }
