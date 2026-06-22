@@ -64,6 +64,35 @@ test('returns structured provider failures for the app to handle', async () => {
   assert.equal(res.body.llmInference, false);
 });
 
+test('returns FlyAI CLI diagnostics with provider failures', async () => {
+  const provider = createConfiguredSearchProvider({
+    env: {},
+    runFlyAI: async () => {
+      const error = new Error('Command failed: flyai ai-search --query 杭州 两天行程');
+      error.exitCode = 2;
+      error.stderr = 'missing provider credentials';
+      throw error;
+    }
+  });
+
+  const res = await handleSearchSkillRequest({ provider }, {
+    query: '杭州 两天行程',
+    destination: '杭州',
+    category: 'guide'
+  });
+
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, 'search_provider_failed');
+  assert.deepEqual(res.body.details, {
+    exitCode: 2,
+    stderr: 'missing provider credentials',
+    command: 'flyai',
+    subcommand: 'ai-search',
+    category: 'guide',
+    query: '杭州 两天行程'
+  });
+});
+
 test('rejects invalid search requests before provider execution', async () => {
   let called = false;
   const res = await handleSearchSkillRequest({
@@ -406,4 +435,64 @@ test('search response never leaks the FlyAI apikey or credential fields', async 
   assert.equal(body.includes(secret), false, 'response body must not contain the apikey');
   assert.equal(body.toLowerCase().includes('apikey'), false, 'response body must not contain an apiKey field');
   assert.equal(body.includes('FLYAI_API_KEY'), false, 'response body must not echo the env var name');
+});
+
+// Bugfix — a model-produced search task whose query spans multiple lines (the
+// model emitted malformed multi-line "思考过程" around the JSON) must not reach
+// the FlyAI CLI verbatim. Newlines/control chars in a CLI argument break the
+// invocation ("Command failed: flyai ai-search --query …\n"). The proxy
+// collapses all whitespace to single spaces so the CLI always gets one line.
+test('sanitizes newlines and control chars in the query before invoking the FlyAI CLI', async () => {
+  const seenArgs = [];
+  const provider = createConfiguredSearchProvider({
+    env: { FLYAI_CLI_PATH: 'flyai' },
+    runFlyAI: async ({ args }) => {
+      seenArgs.push(args);
+      return [{ id: 'gz-food', title: '广州美食', snippet: '西关轻食。', source: 'flyai' }];
+    }
+  });
+
+  const res = await handleSearchSkillRequest(
+    { provider },
+    {
+      query: '2天1夜的杭州西湖周边日落观景点\n及休闲午餐推荐，适合情侣和素食者的行程规划\n',
+      destination: '杭州',
+      category: 'guide',
+      limit: 2
+    }
+  );
+
+  assert.equal(res.status, 200, 'search must succeed, not fail with providerFailed');
+  assert.equal(seenArgs.length, 1);
+  for (const arg of seenArgs[0]) {
+    assert.equal(arg.includes('\n'), false, `CLI arg must not contain a newline: ${JSON.stringify(arg)}`);
+    assert.equal(arg.includes('\r'), false, `CLI arg must not contain a carriage return: ${JSON.stringify(arg)}`);
+  }
+  // The query arg is the last element for a guide task: ['ai-search', '--query', <query>]
+  const queryArg = seenArgs[0][seenArgs[0].length - 1];
+  assert.equal(queryArg, '2天1夜的杭州西湖周边日落观景点 及休闲午餐推荐，适合情侣和素食者的行程规划');
+});
+
+test('sanitizes newlines in the destination for poi search-poi args', async () => {
+  const seenArgs = [];
+  const provider = createConfiguredSearchProvider({
+    env: { FLYAI_CLI_PATH: 'flyai' },
+    runFlyAI: async ({ args }) => {
+      seenArgs.push(args);
+      return [{ id: 'west-lake', title: '西湖', snippet: '湖区慢游。', source: 'flyai' }];
+    }
+  });
+
+  const res = await handleSearchSkillRequest(
+    { provider },
+    { query: '西湖 慢游', destination: '杭\n州', category: 'poi', limit: 3 }
+  );
+
+  assert.equal(res.status, 200);
+  // poi args: ['search-poi', '--city-name', <destination>, '--keyword', <query>]
+  const destinationArg = seenArgs[0][2];
+  assert.equal(destinationArg, '杭 州', 'destination newline collapsed to a single space');
+  for (const arg of seenArgs[0]) {
+    assert.equal(arg.includes('\n'), false);
+  }
 });

@@ -32,11 +32,12 @@ export async function handleSearchSkillRequest({ provider }, body) {
       });
     }
     const failure = providerFailureFor(err);
-    return jsonResult(failure.status, {
+    return jsonResult(failure.status, compactObject({
       error: failure.error,
       message: String(err?.message ?? err),
-      llmInference: false
-    });
+      llmInference: false,
+      details: providerFailureDetailsFor(err)
+    }));
   }
 }
 
@@ -68,10 +69,12 @@ export function createConfiguredSearchProvider({
   runFlyAI = defaultRunFlyAI
 } = {}) {
   return async (request) => {
+    const command = optionalString(env?.FLYAI_CLI_PATH) ?? 'flyai';
+    const args = flyAIArgsFor(request, env);
     try {
       return await runFlyAI({
-        command: optionalString(env?.FLYAI_CLI_PATH) ?? 'flyai',
-        args: flyAIArgsFor(request, env),
+        command,
+        args,
         env,
         request
       });
@@ -79,6 +82,7 @@ export function createConfiguredSearchProvider({
       if (err?.code === 'ENOENT' || /not configured|no api key|missing api key/i.test(String(err?.message ?? err))) {
         throw new SearchProviderConfigurationError('FlyAI CLI is not installed or configured');
       }
+      decorateFlyAIError(err, { command, args, request });
       throw err;
     }
   };
@@ -96,13 +100,52 @@ export function createDemoSearchProvider() {
   ];
 }
 
-async function defaultRunFlyAI({ command, args, env }) {
-  const { stdout } = await execFileAsync(command, args, {
-    env: { ...process.env, ...env },
-    timeout: Number(env?.FLYAI_CLI_TIMEOUT_MS ?? 30_000),
-    maxBuffer: 1024 * 1024 * 5
+async function defaultRunFlyAI({ command, args, env, request }) {
+  try {
+    const { stdout } = await execFileAsync(command, args, {
+      env: { ...process.env, ...env },
+      timeout: Number(env?.FLYAI_CLI_TIMEOUT_MS ?? 30_000),
+      maxBuffer: 1024 * 1024 * 5
+    });
+    return parseFlyAIJSON(stdout);
+  } catch (err) {
+    decorateFlyAIError(err, { command, args, request });
+    throw err;
+  }
+}
+
+function decorateFlyAIError(err, { command, args, request }) {
+  if (!err || typeof err !== 'object') return;
+  err.flyAICommand ??= command;
+  err.flyAIArgs ??= args;
+  err.flyAISubcommand ??= Array.isArray(args) ? args[0] : undefined;
+  err.flyAIRequest ??= request;
+  err.flyAIExitCode ??= exitCodeFor(err);
+  err.flyAIStderr ??= optionalString(err.stderr);
+  err.flyAIStdout ??= optionalString(err.stdout);
+}
+
+function providerFailureDetailsFor(err) {
+  return compactObject({
+    exitCode: err?.flyAIExitCode ?? exitCodeFor(err),
+    stderr: optionalString(err?.flyAIStderr) ?? optionalString(err?.stderr),
+    stdout: optionalString(err?.flyAIStdout) ?? optionalString(err?.stdout),
+    command: optionalString(err?.flyAICommand) ?? commandFromErrorMessage(err),
+    subcommand: optionalString(err?.flyAISubcommand),
+    category: optionalString(err?.flyAIRequest?.category),
+    query: optionalString(err?.flyAIRequest?.query)
   });
-  return parseFlyAIJSON(stdout);
+}
+
+function exitCodeFor(err) {
+  const exitCode = Number(err?.exitCode ?? err?.status ?? err?.code);
+  return Number.isInteger(exitCode) ? exitCode : undefined;
+}
+
+function commandFromErrorMessage(err) {
+  const message = optionalString(err?.message);
+  const match = message?.match(/Command failed:\s+(\S+)/);
+  return match?.[1];
 }
 
 function flyAIArgsFor(request, env) {
@@ -140,14 +183,29 @@ function parseFlyAIJSON(stdout) {
 }
 
 function normalizeRequest(body) {
-  const query = String(body?.query ?? '').trim();
+  const query = sanitizeSearchText(String(body?.query ?? ''));
   if (!query) return null;
   return {
     query,
-    destination: optionalString(body?.destination),
+    destination: sanitizeSearchText(optionalString(body?.destination) ?? '') || undefined,
     category: optionalString(body?.category) ?? 'guide',
     limit: clampLimit(body?.limit)
   };
+}
+
+/// Collapses all whitespace (including newlines, tabs, and other control chars)
+/// in a search query/destination into single spaces, so the FlyAI CLI always
+/// receives a single-line argument. The model sometimes emits malformed
+/// multi-line "思考过程" around the search-task JSON; an embedded newline in a
+/// CLI argument breaks the invocation ("Command failed: flyai … --query …\n").
+function sanitizeSearchText(text) {
+  // Replace control chars (incl. newlines/tabs) with a space, then collapse
+  // all whitespace runs to a single space and trim. Keeps the query content
+  // intact but guarantees a single-line CLI argument.
+  return String(text ?? '')
+    .replace(/[\x00-\x1F\x7F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function normalizeResults(results) {

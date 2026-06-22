@@ -322,6 +322,127 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(store.trips.count, 1)
     }
 
+    func testQuickPlanningStepTraceShowsProductizedHostEventsOnSuccess() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 西湖 酒店 餐厅"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日慢游",
+          "days": [
+            { "theme": "西湖晨景", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "湖滨夜游", "attractionIds": ["hubin"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let finalProse = "已为你安排杭州两日慢游，先看西湖晨景，再用湖滨夜游收尾。"
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨步行街", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, finalProse]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "轻松一点",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let reply = session.messages[1]
+        XCTAssertEqual(reply.text.trimmingCharacters(in: .whitespacesAndNewlines), finalProse)
+        XCTAssertNotNil(reply.album, "success still displays the album card after final prose")
+        XCTAssertTrue(reply.isPlanningStepTraceSecondary, "step trace is folded/secondary on a successful result")
+        XCTAssertEqual(reply.planningStepTrace.map(\.stage), [
+            .searchIntent,
+            .searchExecution,
+            .itemPlan,
+            .albumBuild,
+            .finalProse
+        ])
+        XCTAssertTrue(reply.planningStepTrace.allSatisfy { $0.state == .completed })
+        XCTAssertEqual(reply.planningStepTrace.map(\.title), [
+            "已识别需求",
+            "已执行搜索",
+            "已确定旅行项目",
+            "已生成专辑",
+            "已整理说明"
+        ])
+        let ordinaryTraceText = reply.planningStepTrace.map { "\($0.title)\n\($0.detail)" }.joined(separator: "\n")
+        XCTAssertFalse(ordinaryTraceText.contains("searchIntents"))
+        XCTAssertFalse(ordinaryTraceText.contains("```json"))
+        XCTAssertFalse(ordinaryTraceText.contains("Tool Call"))
+        XCTAssertFalse(ordinaryTraceText.contains("selectedResultIds"))
+        XCTAssertFalse(ordinaryTraceText.contains("flyai"))
+        XCTAssertFalse(ordinaryTraceText.contains("stderr"))
+        XCTAssertTrue(reply.developerPlanningDiagnostics(developerModeEnabled: false).isEmpty)
+    }
+
+    func testQuickPlanningOrdinaryProcessUsesStepTraceAndHidesRawThinking() async throws {
+        let rawSearchIntents = #"{"searchIntents":[{"query":"杭州 西湖 酒店 餐厅"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日慢游",
+          "days": [
+            { "theme": "西湖晨景", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "湖滨夜游", "attractionIds": ["hubin"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨步行街", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [rawSearchIntents, itemPlan, "已生成杭州两日慢游。"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let reply = session.messages[1]
+        let ordinaryTraceText = reply.ordinaryPlanningStepTrace.map { "\($0.title)\n\($0.detail)" }.joined(separator: "\n")
+        XCTAssertTrue(ordinaryTraceText.contains("已识别需求"))
+        XCTAssertTrue(ordinaryTraceText.contains("已执行搜索"))
+        XCTAssertTrue(ordinaryTraceText.contains("已生成专辑"))
+        XCTAssertFalse(ordinaryTraceText.contains("searchIntents"))
+        XCTAssertFalse(ordinaryTraceText.contains("```json"))
+        XCTAssertFalse(ordinaryTraceText.contains("Tool Call"))
+        XCTAssertNil(reply.ordinaryThinkingText(developerModeEnabled: false), "ordinary users see productized step trace, not raw model/search tokens")
+        XCTAssertTrue(reply.ordinaryThinkingText(developerModeEnabled: true)?.contains("searchIntents") == true, "developer mode can still inspect raw protocol output")
+    }
+
     /// ADR-0006 — on success the bubble body is just the guide summary plus the
     /// album card; the legacy "已生成旅行计划专辑。核心建议：…" prefix is gone.
     func testQuickPlanningSuccessBodyIsGuideSummaryPlusCardWithoutPrefix() async throws {
@@ -393,7 +514,8 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertTrue(prompt.contains("真实 JSON 对象"))
         XCTAssertTrue(prompt.contains("不要把 JSON 包成字符串"))
         XCTAssertTrue(prompt.contains("不要转义双引号"))
-        XCTAssertTrue(prompt.contains("Swift 会读取"))
+        XCTAssertTrue(prompt.contains("searchIntents"))
+        XCTAssertTrue(prompt.contains("Swift 会从创建表单补齐"))
         XCTAssertTrue(prompt.contains("flypig"))
     }
 
@@ -558,7 +680,8 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(store.trips.count, 0)
         XCTAssertNil(session.messages[1].album)
         XCTAssertNotNil(session.messages[1].generationError)
-        XCTAssertTrue(session.messages[1].text.contains("整理攻略正文"))
+        XCTAssertEqual(session.messages[1].failedPlanningStage, .itemPlan)
+        XCTAssertTrue(session.messages[1].planningStages.contains(.itemPlan))
     }
 
     /// #112 — 快速模式 asks the on-device model for structured search tasks, then
@@ -887,9 +1010,10 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertNil(session.messages[1].generationError)
     }
 
-    /// Live fast-planning output may omit the `searchTasks` envelope and return a
-    /// top-level array of task objects, followed by another draft object. The loop
-    /// should treat the first valid array as the search-task payload and continue.
+    /// Live fast-planning output may omit the `searchIntents` envelope and return
+    /// a legacy top-level array of task objects. The loop must normalize that
+    /// payload into the host-owned item-plan path instead of falling back to the
+    /// old guide-summary + album-generation node.
     func testQuickPlanningParsesTopLevelSearchTaskArray() async throws {
         let firstNodeResponse = """
         [
@@ -908,19 +1032,41 @@ final class ProductConversationTests: XCTestCase {
         }]
         {"query":"北京日落","destination":"北京","category":"poi","limit":3,"source":"flypig"}
         """
-        let guideSummary = "攻略摘要：傍晚先看北京日落，再安排轻量晚餐和自然风光。"
+        let itemPlan = """
+        {
+          "title": "北京日落晚餐",
+          "subtitle": "三天轻量慢游",
+          "days": [
+            { "theme": "日落晚餐", "hotelIds": ["hotel"], "attractionIds": ["beijing-sunset"], "restaurantIds": ["dinner"] },
+            { "theme": "公园漫步", "attractionIds": ["beijing-park"], "restaurantIds": ["lunch"] },
+            { "theme": "胡同轻逛", "attractionIds": ["hutong"], "restaurantIds": ["breakfast"] }
+          ]
+        }
+        """
         let engine = ScriptedLLMEngine(responses: [
             firstNodeResponse,
-            guideSummary,
-            "```json\n\(albumJSON(title: "北京日落晚餐"))\n```"
+            itemPlan,
+            "已保存北京三日轻量慢游专辑。"
         ])
-        let searchClient = RecordingSearchSkillProxyClient(results: [
-            SearchSkillResult(
-                id: "beijing-sunset",
-                title: "北京日落",
-                snippet: "适合傍晚观景。",
-                source: "flyai"
-            )
+        let searchClient = CategoryAwareSearchSkillProxyClient(resultsByCategory: [
+            "poi": [
+                SearchSkillResult(id: "beijing-sunset", title: "北京日落", snippet: "景点，适合傍晚观景。", source: "flyai"),
+                SearchSkillResult(id: "hutong", title: "胡同轻逛", snippet: "景点，适合慢游。", source: "flyai")
+            ],
+            "food_restaurant": [
+                SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅，晚餐。", source: "flyai"),
+                SearchSkillResult(id: "lunch", title: "轻食午餐店", snippet: "餐厅，午餐。", source: "flyai"),
+                SearchSkillResult(id: "breakfast", title: "胡同早餐铺", snippet: "餐厅，早餐。", source: "flyai"),
+                SearchSkillResult(id: "tea-meal", title: "胡同茶餐厅", snippet: "餐厅，下午简餐。", source: "flyai"),
+                SearchSkillResult(id: "park-dinner", title: "公园旁晚餐馆", snippet: "餐厅，晚餐。", source: "flyai"),
+                SearchSkillResult(id: "hutong-lunch", title: "胡同午餐小馆", snippet: "餐厅，午餐。", source: "flyai")
+            ],
+            "park_nature": [
+                SearchSkillResult(id: "beijing-park", title: "北京公园", snippet: "公园，自然风光。", source: "flyai")
+            ],
+            "lodging": [
+                SearchSkillResult(id: "hotel", title: "胡同精品酒店", snippet: "住宿，交通方便。", source: "flyai")
+            ]
         ])
         let session = ConversationSession(
             engine: engine,
@@ -931,11 +1077,17 @@ final class ProductConversationTests: XCTestCase {
         await session.generateTrip(from: planRequest(destinations: ["北京"]), mode: .quick, store: store)
 
         let requests = await searchClient.requests
-        XCTAssertEqual(requests.count, 3)
-        guard requests.count == 3 else { return }
-        XCTAssertEqual(requests[0], SearchSkillRequest(query: "北京日落", destination: "北京", category: "poi", limit: 5))
-        XCTAssertEqual(requests[1], SearchSkillRequest(query: "北京晚餐推荐", destination: "北京", category: "food_restaurant", limit: 5))
-        XCTAssertTrue(session.messages[1].text.contains(guideSummary))
+        XCTAssertEqual(requests.count, 5)
+        guard requests.count == 5 else { return }
+        XCTAssertEqual(requests[0], SearchSkillRequest(query: "北京日落", destination: "北京", category: "poi", limit: 3))
+        XCTAssertEqual(requests[1], SearchSkillRequest(query: "北京晚餐推荐", destination: "北京", category: "food_restaurant", limit: 3))
+        XCTAssertEqual(requests[3].category, "lodging")
+        XCTAssertEqual(requests[4].category, "transportation")
+        let prompts = await engine.prompts
+        XCTAssertEqual(prompts.count, 3)
+        XCTAssertTrue(prompts[1].system.contains("item plan"))
+        XCTAssertTrue(prompts[2].system.contains("canonical saved album"))
+        XCTAssertTrue(session.messages[1].text.contains("已保存北京三日轻量慢游专辑"))
         XCTAssertEqual(session.messages[1].album?.title, "北京日落晚餐")
         XCTAssertNil(session.messages[1].generationError)
     }
@@ -1070,7 +1222,16 @@ final class ProductConversationTests: XCTestCase {
     /// #112 — Search Skill Proxy failures surface retry state and leave the
     /// official trip store untouched.
     func testQuickPlanningSearchProxyFailureDoesNotPersistTrip() async throws {
-        let searchClient = RecordingSearchSkillProxyClient(error: .providerFailed("timeout"))
+        let searchClient = RecordingSearchSkillProxyClient(error: .providerFailed(
+            "Command failed: flyai ai-search",
+            details: SearchSkillFailureDetails(
+                stderr: "provider stderr with internal credentials context",
+                command: "flyai",
+                subcommand: "ai-search",
+                category: "guide",
+                query: "杭州 两天行程"
+            )
+        ))
         let session = ConversationSession(
             engine: ScriptedLLMEngine(responses: [searchTasksJSON()]),
             fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
@@ -1084,7 +1245,36 @@ final class ProductConversationTests: XCTestCase {
         let error = try XCTUnwrap(session.messages[1].generationError)
         XCTAssertTrue(error.contains("搜索失败"), "search execution failure is stage-specific")
         XCTAssertFalse(error.contains("专辑"), "search failure must not mention the album")
-        XCTAssertTrue(session.messages[1].text.contains("执行搜索失败"))
+        XCTAssertFalse(session.messages[1].text.contains("Command failed"), "ordinary chat text must not expose provider command failures")
+        XCTAssertFalse(session.messages[1].text.contains("flyai"), "ordinary chat text must not expose backend command names")
+        XCTAssertFalse(session.messages[1].text.contains("stderr"), "ordinary chat text must not expose provider stderr")
+        XCTAssertEqual(session.messages[1].failedPlanningStage, .searchExecution)
+        XCTAssertEqual(session.messages[1].retryAffordanceText, "重新生成")
+        XCTAssertEqual(session.messages[1].planningStepTrace.map(\.stage), [.searchIntent, .searchExecution])
+        XCTAssertEqual(session.messages[1].planningStepTrace.map(\.state), [.completed, .failed])
+        XCTAssertEqual(session.messages[1].planningStepTrace.last?.title, "搜索失败")
+        let ordinaryTraceText = session.messages[1].planningStepTrace.map { "\($0.title)\n\($0.detail)" }.joined(separator: "\n")
+        XCTAssertFalse(ordinaryTraceText.contains("flyai"))
+        XCTAssertFalse(ordinaryTraceText.contains("stderr"))
+        XCTAssertFalse(ordinaryTraceText.contains("Command failed"))
+        XCTAssertTrue(session.messages[1].developerPlanningDiagnostics(developerModeEnabled: false).isEmpty)
+        let requests = await searchClient.requests
+        XCTAssertEqual(requests.count, 4, "one initial search attempt plus three bounded retries")
+        XCTAssertTrue(session.messages[1].planningDiagnostics.contains { diagnostic in
+            diagnostic.stage == .searchExecution
+                && diagnostic.text.contains("flyai")
+                && diagnostic.text.contains("stderr")
+        }, "developer diagnostics keep provider details attached to the canonical search_execution stage")
+        XCTAssertTrue(session.messages[1].developerPlanningDiagnostics(developerModeEnabled: true).contains { diagnostic in
+            diagnostic.stage == .searchExecution
+                && diagnostic.text.contains("flyai")
+                && diagnostic.text.contains("stderr")
+        }, "developer mode can reveal provider diagnostics")
+        XCTAssertTrue(session.messages[1].planningDiagnostics.contains { diagnostic in
+            diagnostic.stage == .searchExecution
+                && diagnostic.text.contains("retry_exhausted")
+                && diagnostic.text.contains("attempts=4")
+        }, "developer diagnostics should explicitly record retry exhaustion")
     }
 
     /// #123 — guide-summary stage failure surfaces "攻略生成失败"; album stage
@@ -1209,7 +1399,7 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(prompts.count, 3)
         if prompts.indices.contains(2) {
             XCTAssertTrue(prompts[2].system.contains(guideSummary))
-            XCTAssertTrue(prompts[2].system.contains("结构化旅行专辑"))
+            XCTAssertTrue(prompts[2].system.contains("buildTravelAlbum"))
         }
         XCTAssertEqual(session.messages[1].album?.title, "杭州慢游")
         XCTAssertEqual(store.trips.first?.title, "杭州慢游")
@@ -1450,6 +1640,765 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertNil(session.messages[1].generationError)
         XCTAssertFalse(session.messages[1].text.contains("selectedResultIds"))
         XCTAssertFalse(session.messages[1].text.contains("<tool_call>"))
+    }
+
+    func testQuickPlanningRetriesEachSearchTaskThreeTimesBeforeFailingThePlan() async throws {
+        let guideSummary = "攻略摘要：西湖清晨慢走。"
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=title>杭州西湖一日</parameter>
+        <parameter=subtitle>上海出发・1天</parameter>
+        <parameter=dayThemes>["西湖清晨"]</parameter>
+        <parameter=selectedResultIds>["west-lake"]</parameter>
+        </function>
+        </tool_call>
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["西湖"], companions: "朋友", budget: "舒适"),
+            freeText: "",
+            startDate: "2026-06-24",
+            endDate: "2026-06-24",
+            tripDayCount: 1,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(query: "杭州 西湖 清晨", destination: "杭州"),
+            guideSummary,
+            albumToolCall
+        ])
+        let searchClient = FlakySearchSkillProxyClient(
+            failuresBeforeSuccess: 3,
+            results: [
+                SearchSkillResult(id: "west-lake", title: "西湖", snippet: "清晨慢走。", source: "flypig")
+            ]
+        )
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let requests = await searchClient.requests
+        XCTAssertEqual(requests.count, 4, "one initial attempt plus three retries")
+        XCTAssertEqual(session.messages[1].album?.title, "杭州西湖一日")
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "西湖")
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningHighPaceRaisesSearchLimitAndSupplementsAlbumStops() async throws {
+        let guideSummary = "攻略摘要：杭州两天高强度游览，上午景点，傍晚餐厅和夜游。"
+        let searchTasks = """
+        ```json
+        {
+          "searchTasks": [
+            { "query": "杭州 西湖 日落", "destination": "杭州", "category": "poi", "limit": 1 }
+          ]
+        }
+        ```
+        """
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=title>上海到杭州 2 日特种兵之旅</parameter>
+        <parameter=subtitle>西湖日落与城市夜游</parameter>
+        <parameter=dayThemes>["西湖与日落","街区与夜游"]</parameter>
+        <parameter=selectedResultIds>["west-lake","longjing"]</parameter>
+        </function>
+        </tool_call>
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "特种兵", pacePercent: 100, themes: ["日落西湖", "古韵"], companions: "朋友", budget: "舒适"),
+            freeText: "项目多一点",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖日落", snippet: "傍晚湖滨观景。", source: "flypig"),
+            SearchSkillResult(id: "longjing", title: "龙井茶园", snippet: "上午徒步看茶园。", source: "flypig"),
+            SearchSkillResult(id: "lingyin", title: "灵隐寺", snippet: "寺院与山林。", source: "flypig"),
+            SearchSkillResult(id: "hefang", title: "河坊街小吃", snippet: "傍晚逛吃。", source: "flypig"),
+            SearchSkillResult(id: "canal", title: "运河夜游", snippet: "夜间水岸。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿靠近地铁。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchTasks, guideSummary, albumToolCall]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let requests = await searchClient.requests
+        XCTAssertEqual(requests.first?.limit, 6, "100% pace asks the host search for more candidates")
+        XCTAssertGreaterThanOrEqual(requests.count, 2, "100% pace adds a supplemental host search task when the model under-produces")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.map { $0.stops.count }, [3, 3])
+        XCTAssertEqual(store.trips.first?.days.flatMap(\.stops).map(\.place.name), [
+            "西湖日落",
+            "龙井茶园",
+            "灵隐寺",
+            "河坊街小吃",
+            "运河夜游",
+            "湖滨酒店"
+        ])
+    }
+
+    /// #164-#167 — the new quick-planning path keeps easy parameters in host
+    /// code: the model only emits search intents and then an item plan. Swift
+    /// fills destination/category/limit from the form, validates/supplements
+    /// hotel + restaurant requirements, builds/saves the album, and only then
+    /// asks the model for concise user-facing prose.
+    func testQuickPlanningUsesHostCompletedSearchIntentsItemPlanAndPostAlbumProse() async throws {
+        let searchIntents = """
+        ```json
+        {
+          "searchIntents": [
+            { "query": "西湖 日出 日落 景点" },
+            { "query": "湖滨 酒店", "category": "lodging" },
+            { "query": "清淡 早餐 晚餐", "category": "restaurant" }
+          ]
+        }
+        ```
+        """
+        let itemPlan = """
+        ```json
+        {
+          "title": "上海到杭州 2 日日出日落之旅",
+          "subtitle": "西湖晨景与湖滨夜游",
+          "days": [
+            {
+              "theme": "西湖晨景",
+              "attractionIds": ["west-lake-sunrise"],
+              "restaurantIds": ["qingdan-breakfast"]
+            },
+            {
+              "theme": "湖滨夜游",
+              "attractionIds": ["hubin-sunset"],
+              "restaurantIds": ["qingdan-dinner"]
+            }
+          ]
+        }
+        ```
+        """
+        let finalProse = "已为你安排杭州两日路线：先看西湖晨景，再用湖滨夜游收尾；住宿和每天餐厅已放进行程。"
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "特种兵", pacePercent: 100, themes: ["日出", "日落"], companions: "朋友", budget: "舒适"),
+            freeText: "项目多一点，清淡饮食",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake-sunrise", title: "西湖日出", snippet: "清晨观景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin-sunset", title: "湖滨日落", snippet: "傍晚观景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin-hotel", title: "湖滨精品酒店", snippet: "住宿，靠近地铁。", source: "flypig"),
+            SearchSkillResult(id: "longjing-tea", title: "龙井茶园", snippet: "景点，上午徒步看茶园。", source: "flypig"),
+            SearchSkillResult(id: "lingyin-temple", title: "灵隐寺", snippet: "景点，寺院与山林。", source: "flypig"),
+            SearchSkillResult(id: "canal-night", title: "运河夜游", snippet: "景点，夜间水岸。", source: "flypig"),
+            SearchSkillResult(id: "qingdan-breakfast", title: "清淡早餐店", snippet: "早餐，清淡。", source: "flypig"),
+            SearchSkillResult(id: "qingdan-dinner", title: "清淡晚餐馆", snippet: "晚餐，清淡。", source: "flypig"),
+            SearchSkillResult(id: "qingdan-lunch", title: "清淡午餐店", snippet: "午餐，清淡。", source: "flypig"),
+            SearchSkillResult(id: "qingdan-supper", title: "清淡夜宵店", snippet: "夜宵，清淡。", source: "flypig")
+        ])
+        let engine = ScriptedLLMEngine(responses: [searchIntents, itemPlan, finalProse])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let prompts = await engine.prompts
+        let requests = await searchClient.requests
+        guard prompts.count == 3 else {
+            XCTFail("expected final prose prompt after album build; prompts=\(prompts.count), error=\(String(describing: session.messages[1].generationError)), diagnostics=\(session.messages[1].planningDiagnostics.map(\.text))")
+            return
+        }
+        XCTAssertTrue(prompts[0].system.contains("searchIntents"))
+        XCTAssertTrue(prompts[1].system.contains("item plan"))
+        XCTAssertTrue(prompts[2].system.contains("canonical saved album"))
+        XCTAssertTrue(requests.allSatisfy { $0.destination == "杭州" }, "host fills destination from the create form")
+        XCTAssertEqual(requests.first?.limit, 6, "host owns high-pace search limits")
+        XCTAssertEqual(requests.map(\.category).prefix(3), ["poi", "lodging", "restaurant"])
+        XCTAssertTrue(requests.contains { $0.category == "transportation" && $0.query.contains("上海") && $0.query.contains("杭州") })
+
+        let trip = try XCTUnwrap(store.trips.first)
+        XCTAssertEqual(trip.title, "上海到杭州 2 日日出日落之旅")
+        XCTAssertEqual(trip.days.count, 2)
+        XCTAssertTrue(trip.days.flatMap(\.stops).contains { $0.kind == .lodging }, "host supplements at least one hotel")
+        XCTAssertEqual(trip.days.map { day in day.stops.filter { $0.kind == .restaurant }.count }, [2, 2])
+        XCTAssertTrue(trip.days.first?.stops.contains { $0.kind == .transportation && $0.place.name.contains("上海") && $0.place.name.contains("杭州") } == true)
+        XCTAssertTrue(trip.days.flatMap(\.stops).contains { $0.kind == .lodging }, "host supplements at least one hotel")
+        XCTAssertTrue(session.messages[1].text.contains(finalProse))
+        XCTAssertFalse(session.messages[1].text.contains("searchIntents"))
+        XCTAssertFalse(session.messages[1].text.contains("selectedResultIds"))
+        XCTAssertEqual(session.messages[1].text.trimmingCharacters(in: .whitespacesAndNewlines), finalProse)
+        XCTAssertEqual(session.messages[1].planningStages, [
+            .searchIntent,
+            .searchExecution,
+            .itemPlan,
+            .albumBuild,
+            .finalProse
+        ])
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningAlbumBuildEnforcesTwoRestaurantsPerDayAndIntercityTransport() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"北京 日落 京杭古建","category":"poi"}]}"#
+        let itemPlan = """
+        {
+          "title": "上海到北京 2 日日落古建之旅",
+          "subtitle": "京杭古建与清淡餐食",
+          "days": [
+            {
+              "theme": "抵达与日落",
+              "transportationIds": ["sha-bjs-flight"],
+              "attractionIds": ["jingshan-sunset"],
+              "restaurantIds": ["day1-lunch"]
+            },
+            {
+              "theme": "古建慢游",
+              "attractionIds": ["beihai-park"],
+              "restaurantIds": ["day2-lunch"]
+            }
+          ]
+        }
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["北京"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["日落打卡", "京杭古建"], companions: "情侣", budget: "舒适"),
+            freeText: "休闲一点，但餐食要安排完整",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = CategoryAwareSearchSkillProxyClient(resultsByCategory: [
+            "poi": [
+                SearchSkillResult(id: "jingshan-sunset", title: "景山公园日落", snippet: "景点，适合傍晚看日落。", source: "flypig"),
+                SearchSkillResult(id: "beihai-park", title: "北海公园古建慢游", snippet: "景点，适合古建与园林。", source: "flypig")
+            ],
+            "lodging": [
+                SearchSkillResult(id: "beijing-hotel", title: "北京胡同精品酒店", snippet: "住宿，交通方便。", source: "flypig")
+            ],
+            "restaurant": [
+                SearchSkillResult(id: "day1-lunch", title: "京味清淡午餐", snippet: "餐厅，午餐。", source: "flypig"),
+                SearchSkillResult(id: "day1-dinner", title: "景山附近晚餐馆", snippet: "餐厅，晚餐。", source: "flypig"),
+                SearchSkillResult(id: "day2-lunch", title: "北海旁轻食午餐", snippet: "餐厅，午餐。", source: "flypig"),
+                SearchSkillResult(id: "day2-dinner", title: "胡同家常晚餐", snippet: "餐厅，晚餐。", source: "flypig")
+            ],
+            "transportation": [
+                SearchSkillResult(id: "sha-bjs-flight", title: "上海 → 北京", snippet: "交通，跨市机票。", source: "flypig")
+            ]
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "已生成北京两日专辑。"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let requests = await searchClient.requests
+        XCTAssertTrue(requests.contains { $0.category == "transportation" && $0.query.contains("上海") && $0.query.contains("北京") })
+        let trip = try XCTUnwrap(store.trips.first)
+        XCTAssertEqual(trip.days.map { day in day.stops.filter { $0.kind == .restaurant }.count }, [2, 2])
+        XCTAssertTrue(trip.days.first?.stops.contains { $0.kind == .transportation && $0.place.name.contains("上海") && $0.place.name.contains("北京") } == true)
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningFinalProseDoesNotIntroduceUnadoptedSearchItems() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 西湖 运河 酒店 餐厅 雷峰塔"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日慢游",
+          "subtitle": "西湖与运河轻松散步",
+          "days": [
+            { "theme": "西湖晨景", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "运河夜游", "attractionIds": ["canal"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let finalProse = "这次安排西湖晨景和运河夜游，另外可以加去雷峰塔看夕阳。"
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "轻松一点",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "canal", title: "运河夜游", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "leifeng", title: "雷峰塔", snippet: "景点，夕阳。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, finalProse]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.count, 1)
+        XCTAssertNotNil(session.messages[1].album)
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("雷峰塔"), "final prose must not introduce concrete items absent from the saved album")
+        XCTAssertTrue(session.messages[1].text.contains("西湖"))
+        XCTAssertTrue(session.messages[1].text.contains("运河夜游"))
+        XCTAssertEqual(store.trips.first?.days.flatMap { $0.stops.map(\.place.name) }.contains("雷峰塔"), false)
+    }
+
+    func testQuickPlanningFinalProseDecisionPromptFailsWithoutSavingOrShowingDecisionText() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 西湖 运河 酒店 餐厅"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日慢游",
+          "days": [
+            { "theme": "西湖晨景", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "运河夜游", "attractionIds": ["canal"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let decisionPrompt = """
+        我已经准备好 Plan A。
+        请确认是否直接使用这组专辑说明？
+        Tool Call: buildTravelAlbum
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "轻松一点",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "canal", title: "运河夜游", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, decisionPrompt]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.count, 0)
+        XCTAssertNil(session.messages[1].album)
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertEqual(session.messages[1].failedPlanningStage, .finalProse)
+        XCTAssertFalse(session.messages[1].text.contains("请确认是否"))
+        XCTAssertFalse(session.messages[1].text.contains("Plan A"))
+        XCTAssertFalse(session.messages[1].text.contains("Tool Call"))
+    }
+
+    func testQuickPlanningExtractsMissingDestinationBeforeHostCompletingSearchIntents() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"火锅 公园 酒店 餐厅"}]}"#
+        let itemPlan = """
+        {
+          "title": "成都两日烟火气之旅",
+          "subtitle": "公园茶馆与火锅",
+          "days": [
+            { "theme": "公园与火锅", "attractionIds": ["renmin-park"], "restaurantIds": ["hotpot"] },
+            { "theme": "街区慢逛", "attractionIds": ["yulin"], "restaurantIds": ["noodle"] }
+          ]
+        }
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: [],
+            waypoints: [],
+            styleTags: .init(pace: "适中", pacePercent: 50, themes: ["烟火气"], companions: "朋友", budget: "舒适"),
+            freeText: "帮我规划成都 2 天，想吃火锅，也要住得方便",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "renmin-park", title: "人民公园", snippet: "公园茶馆。", source: "flypig"),
+            SearchSkillResult(id: "yulin", title: "玉林街区", snippet: "街区漫步。", source: "flypig"),
+            SearchSkillResult(id: "taikoo-li", title: "太古里夜景", snippet: "景点，夜间街区。", source: "flypig"),
+            SearchSkillResult(id: "chengdu-hotel", title: "成都便利酒店", snippet: "住宿，交通方便。", source: "flypig"),
+            SearchSkillResult(id: "hotpot", title: "成都火锅", snippet: "餐厅，晚餐。", source: "flypig"),
+            SearchSkillResult(id: "noodle", title: "成都小面", snippet: "餐厅，午餐。", source: "flypig"),
+            SearchSkillResult(id: "chuanchuan", title: "成都串串小馆", snippet: "餐厅，晚餐。", source: "flypig"),
+            SearchSkillResult(id: "tea-snack", title: "茶馆小食", snippet: "餐厅，午后简餐。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "已生成成都两日路线。"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let requests = await searchClient.requests
+        XCTAssertEqual(requests.first?.destination, "成都")
+        XCTAssertEqual(store.trips.first?.destinations, ["成都"])
+        XCTAssertEqual(store.trips.first?.days.map(\.city), ["成都", "成都"])
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningItemPlanFailsWithoutRealLodgingCandidate() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"西湖 餐厅 景点"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日",
+          "days": [
+            { "theme": "西湖", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "湖滨", "attractionIds": ["hubin"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "晚餐馆", snippet: "餐厅。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "不应生成这段"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.count, 0)
+        XCTAssertNil(session.messages[1].album)
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertEqual(session.messages[1].failedPlanningStage, .albumBuild)
+        XCTAssertFalse(session.messages[1].text.contains("不应生成这段"))
+    }
+
+    func testQuickPlanningItemPlanFailsWhenDailyRestaurantsCannotBeSatisfied() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 酒店 景点"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日",
+          "days": [
+            { "theme": "西湖", "attractionIds": ["west-lake"] },
+            { "theme": "湖滨", "attractionIds": ["hubin"] }
+          ]
+        }
+        """
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "不应生成这段"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.count, 0)
+        XCTAssertNil(session.messages[1].album)
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("不应生成这段"))
+    }
+
+    func testQuickPlanningCategoryExhaustionFailsWithDeveloperDiagnosticsAndNoPartialTrip() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 灵隐夜行 安全路线","category":"guide"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州灵隐夜行两日",
+          "days": [
+            { "theme": "灵隐夜行", "attractionIds": ["lingyin-trail"], "restaurantIds": ["vegetarian-dinner"] },
+            { "theme": "晨雾清晨", "attractionIds": ["morning-mist"], "restaurantIds": ["light-breakfast"] }
+          ]
+        }
+        """
+        let searchClient = CategoryAwareSearchSkillProxyClient(resultsByCategory: [
+            "guide": [
+                SearchSkillResult(id: "lingyin-guide", title: "灵隐夜行安全路线", snippet: "路线建议。", source: "flypig")
+            ],
+            "poi": [
+                SearchSkillResult(id: "lingyin-trail", title: "灵隐寺夜行步道", snippet: "景点。", source: "flypig"),
+                SearchSkillResult(id: "morning-mist", title: "北高峰晨雾观景点", snippet: "自然风光。", source: "flypig")
+            ],
+            "lodging": [],
+            "restaurant": [
+                SearchSkillResult(id: "vegetarian-dinner", title: "灵隐素食晚餐", snippet: "餐厅，晚餐。", source: "flypig"),
+                SearchSkillResult(id: "light-breakfast", title: "清淡早餐铺", snippet: "餐厅，早餐。", source: "flypig")
+            ]
+        ])
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "休闲", pacePercent: 0, themes: ["灵隐夜行静心", "自然风光"], companions: "朋友", budget: "舒适"),
+            freeText: "夜行要安全，早上看晨雾",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "不应生成这段"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.count, 0)
+        XCTAssertNil(session.messages[1].album)
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertEqual(session.messages[1].failedPlanningStage, .albumBuild)
+        XCTAssertFalse(session.messages[1].text.contains("category=lodging"), "ordinary failure text hides category diagnostics")
+        XCTAssertTrue(session.messages[1].planningDiagnostics.contains { diagnostic in
+            diagnostic.stage == .searchExecution
+                && diagnostic.text.contains("category=lodging")
+                && diagnostic.text.contains("results=0")
+        }, "developer diagnostics should reveal the exhausted lodging category")
+    }
+
+    func testQuickPlanningMediumPaceSupplementsTwoNonMealItemsPerDay() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 西湖 博物馆 运河 餐厅 酒店"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日适中行程",
+          "days": [
+            { "theme": "西湖与博物馆", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "湖滨与运河", "attractionIds": ["hubin"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "museum", title: "浙江省博物馆", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨步行街", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "canal", title: "运河夜游", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig")
+        ])
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "适中", pacePercent: 50, themes: ["西湖", "博物馆"], companions: "朋友", budget: "舒适"),
+            freeText: "",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "已安排杭州两日适中行程。"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let trip = try XCTUnwrap(store.trips.first)
+        XCTAssertEqual(trip.days.map { day in day.stops.filter { $0.kind != .restaurant }.count }, [3, 2])
+        XCTAssertEqual(trip.days.map { day in day.stops.filter { $0.kind == .restaurant }.count }, [2, 2])
+        XCTAssertTrue(trip.days.first?.stops.contains { $0.kind == .transportation && $0.place.name.contains("上海") && $0.place.name.contains("杭州") } == true)
+        XCTAssertTrue(trip.days.flatMap(\.stops).map(\.place.name).contains("浙江省博物馆"))
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningItemPlanDecisionPromptDoesNotBecomeAssistantBody() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 酒店 餐厅 景点"}]}"#
+        let decisionPrompt = """
+        我已经整理了 Plan A。
+        请确认是否直接使用这组数据进行构建？
+        Tool Call: buildTravelAlbum
+        """
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "晚餐馆", snippet: "餐厅。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, decisionPrompt, "不应生成这段"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        XCTAssertNotNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("请确认是否"))
+        XCTAssertFalse(session.messages[1].text.contains("Plan A"))
+        XCTAssertFalse(session.messages[1].text.contains("Tool Call"))
+        XCTAssertFalse(session.messages[1].text.contains("不应生成这段"))
+    }
+
+    func testQuickPlanningSupplementsRequiredSearchesWhenModelOnlyEmitsGuideIntent() async throws {
+        let searchIntents = #"{"searchIntents":[{"query":"灵隐寺深夜徒步步道 安全路线 晨雾清晨","category":"guide"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州灵隐夜行静心两日",
+          "subtitle": "夜行安全与清晨自然风光",
+          "days": [
+            { "theme": "灵隐夜行", "attractionIds": ["lingyin-trail"], "restaurantIds": ["vegetarian-dinner"] },
+            { "theme": "晨雾清晨", "attractionIds": ["morning-mist"], "restaurantIds": ["light-breakfast"] }
+          ]
+        }
+        """
+        let searchClient = CategoryAwareSearchSkillProxyClient(resultsByCategory: [
+            "guide": [
+                SearchSkillResult(id: "lingyin-guide", title: "灵隐夜行安全路线", snippet: "路线建议。", source: "flypig")
+            ],
+            "poi": [
+                SearchSkillResult(id: "lingyin-trail", title: "灵隐寺夜行步道", snippet: "景点，适合安全夜行。", source: "flypig"),
+                SearchSkillResult(id: "morning-mist", title: "北高峰晨雾观景点", snippet: "自然风光，清晨。", source: "flypig")
+            ],
+            "lodging": [
+                SearchSkillResult(id: "lingyin-hotel", title: "灵隐寺附近静心酒店", snippet: "住宿，方便休息。", source: "flypig")
+            ],
+            "restaurant": [
+                SearchSkillResult(id: "vegetarian-dinner", title: "灵隐素食晚餐", snippet: "餐厅，晚餐清淡。", source: "flypig"),
+                SearchSkillResult(id: "light-breakfast", title: "清淡早餐铺", snippet: "餐厅，早餐清淡。", source: "flypig"),
+                SearchSkillResult(id: "temple-lunch", title: "寺旁清淡午餐", snippet: "餐厅，午餐清淡。", source: "flypig"),
+                SearchSkillResult(id: "mist-supper", title: "晨雾轻食晚餐", snippet: "餐厅，晚餐清淡。", source: "flypig")
+            ],
+            "transportation": [
+                SearchSkillResult(id: "sha-hgh-train", title: "上海 → 杭州", snippet: "交通，高铁。", source: "flypig")
+            ]
+        ])
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "休闲", pacePercent: 0, themes: ["灵隐夜行静心", "自然风光"], companions: "朋友", budget: "舒适"),
+            freeText: "夜行要安全，早上看晨雾",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let session = ConversationSession(
+            engine: ScriptedLLMEngine(responses: [searchIntents, itemPlan, "已安排灵隐夜行与晨雾清晨路线。"]),
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let requests = await searchClient.requests
+        XCTAssertTrue(requests.contains { $0.category == "guide" })
+        XCTAssertTrue(requests.contains { $0.category == "poi" }, "host adds a POI search for concrete stops")
+        XCTAssertTrue(requests.contains { $0.category == "lodging" }, "host adds lodging search for album requirement")
+        XCTAssertTrue(requests.contains { $0.category == "restaurant" }, "host adds restaurant search for daily meal requirement")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.flatMap(\.stops).contains { $0.kind == .lodging }, true)
+        XCTAssertEqual(store.trips.first?.days.map { $0.stops.filter { $0.kind == .restaurant }.count }, [2, 2])
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    func testQuickPlanningSynthesizesItemPlanWhenModelPlanFailsButSupportCandidatesAreUsable() async throws {
+        let searchIntents = """
+        {
+          "searchIntents": [
+            { "query": "北京双日期望日落观景点双人行程规划", "category": "guide" },
+            { "query": "北京故宫及傍晚日落观点", "category": "poi" },
+            { "query": "北京双人餐饮清淡推荐", "category": "restaurant" },
+            { "query": "北京适合溜达的两条线路", "category": "poi" }
+          ]
+        }
+        """
+        let invalidItemPlan = "我会结合搜索结果安排双人漫步，但这里不输出 JSON。"
+        let finalProse = "已按已保存专辑整理北京六日双人慢游说明。"
+        var restaurants: [SearchSkillResult] = []
+        for index in 1...10 {
+            restaurants.append(SearchSkillResult(
+                id: "restaurant-\(index)",
+                title: "北京清淡餐厅\(index)",
+                snippet: index % 2 == 0 ? "餐厅，晚餐清淡。" : "餐厅，午餐清淡。",
+                source: "flypig"
+            ))
+        }
+        let searchClient = CategoryAwareSearchSkillProxyClient(resultsByCategory: [
+            "guide": [
+                SearchSkillResult(id: "guide-route", title: "北京双人日落路线", snippet: "攻略结果，建议故宫外线、胡同与公园串联。", source: "flypig")
+            ],
+            "poi": [],
+            "restaurant": restaurants,
+            "lodging": [
+                SearchSkillResult(id: "hotel-1", title: "北京望京精品酒店", snippet: "住宿，交通便利。", source: "flypig")
+            ],
+            "transportation": [
+                SearchSkillResult(id: "transport-1", title: "上海 → 北京", snippet: "跨市交通，高铁或航班。", source: "flypig")
+            ]
+        ])
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["北京"],
+            waypoints: [],
+            styleTags: .init(pace: "休闲", pacePercent: 0, themes: ["双人漫步", "日落"], companions: "情侣", budget: "舒适"),
+            freeText: "双人约会，轻松溜达，傍晚看景",
+            startDate: "2026-06-24",
+            endDate: "2026-06-29",
+            tripDayCount: 6,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [searchIntents, invalidItemPlan, finalProse])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let trip = try XCTUnwrap(store.trips.first)
+        XCTAssertEqual(trip.days.count, 6)
+        XCTAssertEqual(trip.days.map { day in day.stops.filter { $0.kind == .restaurant }.count }, [2, 2, 2, 2, 2, 2])
+        XCTAssertTrue(trip.days.flatMap(\.stops).contains { $0.kind == .lodging })
+        XCTAssertTrue(trip.days.first?.stops.contains { $0.kind == .transportation && $0.place.name.contains("上海") && $0.place.name.contains("北京") } == true)
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertNotNil(session.messages[1].album)
+        let prompts = await engine.prompts
+        XCTAssertEqual(prompts.count, 3, "host fallback item plan should still continue to final prose")
     }
 
     /// Device-style stream safety: if the tool call only arrives through tokens
@@ -1713,8 +2662,294 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertFalse(session.messages[1].text.contains("stoptimes"))
     }
 
+    /// Device regression: provider/search output may put a whole recommendation
+    /// paragraph in `SearchSkillResult.title` (for example "以下是为您推荐的...").
+    /// Album construction must treat those as prose, not as Stop names.
+    func testQuickPlanningDoesNotPersistRecommendationProseAsAlbumStops() async throws {
+        let guideSummary = "攻略摘要：北京下午先到朝阳公园附近喝咖啡，晚上入住胡同小院酒店，节奏安静轻松。"
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=title>上海到北京双人约会・轻食浪漫漫步之旅</parameter>
+        <parameter=subtitle>清晨漫步朝阳公园晨光中的咖啡香气</parameter>
+        <parameter=dayThemes>["朝阳公园与咖啡","胡同住宿"]</parameter>
+        <parameter=selectedResultIds>["bad-stay-prose","chaoyang-cafe","hutong-hotel"]</parameter>
+        </function>
+        </tool_call>
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["北京"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["轻食", "浪漫"], companions: "情侣", budget: "舒适"),
+            freeText: "需要酒店和下午五点后安静用餐的好去处",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [
+            """
+            {"searchTasks":[
+              {"query":"北京 下午五点后安静用餐 咖啡馆","destination":"北京","category":"food","limit":3},
+              {"query":"北京 胡同 安静精品酒店","destination":"北京","category":"hotel","limit":3}
+            ]}
+            """,
+            guideSummary,
+            albumToolCall
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(
+                id: "bad-stay-prose",
+                title: "以下是为您推荐的北京下午五点后安静用餐的好去处，均基于飞猪与大众点评的资料整理",
+                snippet: "这是一段搜索答案摘要，不是酒店、景点、交通或餐厅项目。",
+                source: "flypig"
+            ),
+            SearchSkillResult(
+                id: "chaoyang-cafe",
+                title: "朝阳公园湖畔咖啡馆",
+                snippet: "下午五点后光线柔和，适合轻食与散步。",
+                source: "flypig"
+            ),
+            SearchSkillResult(
+                id: "hutong-hotel",
+                title: "北京胡同小院酒店",
+                snippet: "安静住宿，步行可达地铁与老城街巷。",
+                source: "flypig"
+            )
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        let stopNames = store.trips.first?.days.flatMap { $0.stops.map(\.place.name) } ?? []
+        XCTAssertEqual(stopNames, ["朝阳公园湖畔咖啡馆", "北京胡同小院酒店"])
+        XCTAssertFalse(stopNames.contains { $0.contains("以下是为您推荐") })
+        XCTAssertEqual(store.trips.first?.days.first?.stops.first?.kind, .restaurant)
+        XCTAssertEqual(store.trips.first?.days.last?.stops.first?.kind, .lodging)
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("以下是为您推荐"))
+    }
+
+    /// Device regression: query/prose-like search titles such as "在浙江杭州寻找包含..."
+    /// are not real POI / hotel / transport items. Filtering them must not shrink
+    /// a 2-day request into a 1-day album when other real candidates are available.
+    func testQuickPlanningKeepsRequestedDayCountWhenSkippingQueryProseCandidates() async throws {
+        let guideSummary = "攻略摘要：杭州第一天安排西湖日出晨景，第二天去钱塘江看潮汛夜赏。"
+        let albumToolCall = """
+        <tool_call>
+        <function=buildTravelAlbum>
+        <parameter=title>上海到杭州 2 日悠闲之旅</parameter>
+        <parameter=subtitle>日出含晨景与潮汛夜赏</parameter>
+        <parameter=dayThemes>["西湖日出","潮汛夜赏"]</parameter>
+        <parameter=selectedResultIds>["bad-query-prose","west-lake-sunrise"]</parameter>
+        </function>
+        </tool_call>
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["自然风光", "夜景"], companions: "情侣", budget: "舒适"),
+            freeText: "想看日出晨景和潮汛夜赏",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let engine = ScriptedLLMEngine(responses: [
+            """
+            {"searchTasks":[
+              {"query":"杭州 西湖 日出晨景","destination":"杭州","category":"poi","limit":3},
+              {"query":"杭州 钱塘江 潮汛夜赏","destination":"杭州","category":"poi","limit":3}
+            ]}
+            """,
+            guideSummary,
+            albumToolCall
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(
+                id: "bad-query-prose",
+                title: "在浙江杭州寻找包含日出含晨景与潮汛夜赏的地点",
+                snippet: "这是搜索查询句，不是具体景点、酒店、餐厅或交通项目。",
+                source: "flypig"
+            ),
+            SearchSkillResult(
+                id: "west-lake-sunrise",
+                title: "西湖日出晨景",
+                snippet: "清晨适合看湖面光线与断桥晨景。",
+                source: "flypig"
+            ),
+            SearchSkillResult(
+                id: "qiantang-night",
+                title: "钱塘江城市阳台夜景",
+                snippet: "傍晚到夜间看江景和潮汛灯光。",
+                source: "flypig"
+            )
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        let stopNames = store.trips.first?.days.flatMap { $0.stops.map(\.place.name) } ?? []
+        XCTAssertEqual(stopNames, ["西湖日出晨景", "钱塘江城市阳台夜景"])
+        XCTAssertFalse(stopNames.contains { $0.contains("寻找包含") })
+        XCTAssertEqual(session.messages[1].album?.dayCount, 2)
+        XCTAssertNil(session.messages[1].generationError)
+    }
+
+    /// Bugfix — the model sometimes emits a malformed, truncated tool-call JSON
+    /// (Chinese full-width quotes `”` `"` `‘` `'` mixed with ASCII quotes, a
+    /// trailing `selectedResultIds` array of bare numbers / missing closing `]`,
+    /// missing commas). Strict JSON parsing rejects it and the repair fallback
+    /// fails because the title doesn't literally contain the destination, so the
+    /// traveler sees "模型返回的规划专辑缺少必要内容". The dispatcher must
+    /// tolerate the quote noise and salvage the selectedResultIds so the album
+    /// still builds from the bounded search material.
+    func testDispatcherRecoversAlbumFromMalformedQuoteAndTruncatedIDs() {
+        let candidates = (1...3).map { index in
+            TravelAlbumToolSourceCandidate(
+                id: "search-task-\(index)",
+                title: "广州候选\(index)",
+                category: "poi",
+                snippet: "古色街道轻食候选 \(index)。"
+            )
+        }
+        // Mirrors a real device run: full-width quotes, single quotes, an
+        // object that closes with `}` instead of `]` after selectedResultIds,
+        // and stray prose around it. Built by concatenation so the embedded
+        // triple-quote does not terminate the Swift literal.
+        let malformedToolCall = [
+            "ison",
+            "title”:" + "\"双城记:古色粤韵与轻食漫步\"" + "'Subtitle\":" + "\"\"\"dayThemes\":[",
+            "古色粤韵”，轻食漫步'",
+            "'selectedResultIds\":[",
+            "\"search-task-1\",",
+            "\"search-task-2\",",
+            "\"search-task-3\"",
+            "}"
+        ].joined(separator: "\n")
+        let request = planRequest(destinations: ["广州"])
+
+        let album = TravelAlbumToolDispatcher.album(
+            from: LLMResponse(text: malformedToolCall, toolCalls: []),
+            streamedText: "",
+            request: request,
+            sourceCandidates: candidates
+        )
+
+        XCTAssertNotNil(album, "the dispatcher must salvage an album from malformed tool-call JSON")
+        XCTAssertEqual(album?.title, "双城记:古色粤韵与轻食漫步")
+        // The album is built from the salvaged selectedResultIds, not from a
+        // fixed template, so each day's stops come from the real candidates.
+        let stopNames = album?.trip.days.flatMap { $0.stops.map { $0.name } } ?? []
+        XCTAssertTrue(stopNames.contains("广州候选1"), "stops are built from the salvaged candidate IDs")
+    }
+
+    /// #160 — the device truncates a long album tool call mid-stream, so the
+    /// Hermes `<tool_call>` is never closed. The strict Hermes parser needs the
+    /// closing tag and fails; the lenient salvage must still pull title +
+    /// selectedResultIds from the truncated text and build from bounded candidates.
+    func testDispatcherSalvagesAlbumFromTruncatedUnclosedToolCall() {
+        let candidates = (1...2).map { index in
+            TravelAlbumToolSourceCandidate(
+                id: "search-task-\(index)",
+                title: "杭州候选\(index)",
+                category: "poi",
+                snippet: "西湖周边候选 \(index)。"
+            )
+        }
+        let truncated = [
+            "<tool_call>",
+            "<function=buildTravelAlbum>",
+            "<parameter=title>杭州慢游两日",
+            "<parameter=selectedResultIds>[\"search-task-1\", \"search-task-2\""
+        ].joined(separator: "\n")
+        let request = planRequest(destinations: ["杭州"])
+
+        let album = TravelAlbumToolDispatcher.album(
+            from: LLMResponse(text: truncated, toolCalls: []),
+            streamedText: "",
+            request: request,
+            sourceCandidates: candidates
+        )
+
+        XCTAssertNotNil(album, "a truncated/unclosed tool call must still salvage an album")
+        XCTAssertEqual(album?.title, "杭州慢游两日")
+        let stopNames = album?.trip.days.flatMap { $0.stops.map(\.name) } ?? []
+        XCTAssertTrue(stopNames.contains("杭州候选1"), "stops come from salvaged candidate IDs")
+    }
+
     /// MNN native chat templates commonly emit JSON tool calls rather than the
     /// Hermes XML variant. Host dispatch still owns building/saving the album.
+    func testQuickPlanningDispatchesStrictNativeAlbumToolArguments() async throws {
+        let guideSummary = "攻略摘要：杭州第一天西湖晨景，第二天钱塘江夜景。"
+        let nativeToolCall = """
+        {
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "buildTravelAlbum",
+                "arguments": {
+                  "title": "上海到杭州 2 日悠闲之旅",
+                  "subtitle": "日出晨景与潮汛夜赏",
+                  "dayThemes": ["西湖日出", "钱塘江夜景"],
+                  "selectedResultIds": ["west-lake-sunrise", "qiantang-night"]
+                }
+              }
+            }
+          ]
+        }
+        """
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", themes: ["自然风光", "夜景"], companions: "情侣", budget: "舒适"),
+            freeText: "想看日出和夜景",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake-sunrise", title: "西湖日出晨景", snippet: "清晨湖面光线好。", source: "flypig"),
+            SearchSkillResult(id: "qiantang-night", title: "钱塘江城市阳台夜景", snippet: "傍晚到夜间看江景。", source: "flypig")
+        ])
+        let engine = ScriptedLLMEngine(responses: [
+            """
+            {"searchTasks":[{"query":"杭州 西湖 日出 钱塘江 夜景","destination":"杭州","category":"poi","limit":3}]}
+            """,
+            guideSummary,
+            nativeToolCall
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: request, mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "上海到杭州 2 日悠闲之旅")
+        XCTAssertEqual(store.trips.first?.days.count, 2)
+        XCTAssertEqual(store.trips.first?.days.map(\.theme), ["西湖日出", "钱塘江夜景"])
+        XCTAssertEqual(store.trips.first?.days.flatMap { $0.stops.map(\.place.name) }, ["西湖日出晨景", "钱塘江城市阳台夜景"])
+        XCTAssertNil(session.messages[1].generationError)
+        XCTAssertFalse(session.messages[1].text.contains("tool_calls"))
+        XCTAssertFalse(session.messages[1].text.contains("selectedResultIds"))
+    }
+
     func testQuickPlanningDispatchesNativeJSONAlbumToolCall() async throws {
         let guideSummary = "攻略摘要：西湖清晨慢走，下午去湖滨。"
         let arguments = try XCTUnwrap(String(
@@ -1751,6 +2986,49 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(store.trips.first?.days.first?.stops.first?.place.name, "西湖")
         XCTAssertFalse(session.messages[1].text.contains("tool_call"))
         XCTAssertFalse(session.messages[1].text.contains("buildTravelAlbum"))
+    }
+
+    /// Bugfix (end-to-end) — when the album node emits the malformed, truncated
+    /// tool-call JSON seen on real devices (full-width quotes, single quotes,
+    /// a `selectedResultIds` array closed by `}` instead of `]`, stray prose),
+    /// fast planning still builds an album from the bounded search material and
+    /// does not surface "模型返回的规划专辑缺少必要内容".
+    func testQuickPlanningRecoversAlbumFromMalformedAlbumNodeOutput() async throws {
+        let guideSummary = "攻略摘要：广州古色街道轻食漫步。"
+        // Built by concatenation so the embedded triple-quote does not terminate
+        // the Swift literal; mirrors a real device run.
+        let malformedAlbumNode = [
+            "ison",
+            "title”:" + "\"双城记:古色粤韵与轻食漫步\"" + "'Subtitle\":" + "\"\"\"dayThemes\":[",
+            "古色粤韵”，轻食漫步'",
+            "'selectedResultIds\":[",
+            "\"search-task-1\",",
+            "\"search-task-2\",",
+            "\"search-task-3\"",
+            "}"
+        ].joined(separator: "\n")
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "search-task-1", title: "广州古色街道候选1", snippet: "轻食。", source: "flyai"),
+            SearchSkillResult(id: "search-task-2", title: "广州古色街道候选2", snippet: "轻食。", source: "flyai"),
+            SearchSkillResult(id: "search-task-3", title: "广州古色街道候选3", snippet: "轻食。", source: "flyai")
+        ])
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(query: "广州 古色街道 轻食", destination: "广州"),
+            guideSummary,
+            malformedAlbumNode
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["广州"]), mode: .quick, store: store)
+
+        XCTAssertEqual(session.messages[1].album?.title, "双城记:古色粤韵与轻食漫步")
+        XCTAssertNil(session.messages[1].generationError, "malformed tool-call output must not surface as a planning failure")
+        let stopNames = session.messages[1].album?.trip.days.flatMap { $0.stops.map { $0.name } } ?? []
+        XCTAssertTrue(stopNames.contains("广州古色街道候选1"), "the album is built from the salvaged candidate IDs")
     }
 
     /// #160 — the model may emit a `buildTravelAlbum` native tool call whose
@@ -1964,8 +3242,42 @@ final class ProductConversationTests: XCTestCase {
         guard prompts.indices.contains(2) else { return XCTFail("album node prompt missing") }
         let instruction = prompts[2].system
         XCTAssertTrue(instruction.contains("selectedResultIds"), "model selects source IDs")
-        XCTAssertTrue(instruction.contains("不要输出 days/stops"), "host owns days/stops construction")
-        XCTAssertTrue(instruction.contains("不要手写 AlbumDraft"), "model no longer hand-writes AlbumDraft")
+        XCTAssertTrue(instruction.contains("days、stops"), "host owns days/stops construction")
+        XCTAssertTrue(instruction.contains("工具参数只允许 title、subtitle、dayThemes、selectedResultIds"), "model sees the strict tool argument set")
+        XCTAssertTrue(instruction.contains("禁止输出或传入 draft"), "model no longer hand-writes AlbumDraft/days/stops")
+    }
+
+    /// #160 — the album prompt must NOT also tell the model to "生成 compact
+    /// AlbumDraft" / "把 AlbumDraft 构建为正式旅行专辑". That contradicts the
+    /// selectedResultIds intent and made the device model emit a huge inline
+    /// `<parameter=draft={...}>` that got truncated, so the tool call never
+    /// closed and album generation failed.
+    func testQuickPlanningAlbumPromptDoesNotAskForInlineDraft() async throws {
+        let engine = ScriptedLLMEngine(responses: [
+            searchTasksJSON(),
+            "攻略摘要：西湖清晨慢走。",
+            "```json\n\(albumDraftJSON(title: "杭州慢游"))\n```"
+        ])
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "清晨慢走。", source: "flypig")
+        ])
+        let session = ConversationSession(
+            engine: engine,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let store = ProductStore(repository: try SwiftDataTripRepository(inMemory: true), seedOnEmpty: false)
+
+        await session.generateTrip(from: planRequest(destinations: ["杭州"]), mode: .quick, store: store)
+
+        let prompts = await engine.prompts
+        guard prompts.indices.contains(2) else { return XCTFail("album node prompt missing") }
+        let albumPrompt = prompts[2].system
+        XCTAssertFalse(albumPrompt.contains("生成 compact AlbumDraft"), "album prompt must not ask the model to produce an AlbumDraft")
+        XCTAssertFalse(albumPrompt.contains("把 AlbumDraft 构建为"), "album prompt must not describe building from an AlbumDraft")
+        XCTAssertTrue(albumPrompt.contains("工具参数只允许 title、subtitle、dayThemes、selectedResultIds"))
+        XCTAssertTrue(albumPrompt.contains("禁止输出或传入 draft"))
+        // It must still instruct the lightweight selectedResultIds intent.
+        XCTAssertTrue(albumPrompt.contains("selectedResultIds"))
     }
 
     /// #153 — the fast album node asks the model for lightweight tool arguments,
@@ -1993,7 +3305,8 @@ final class ProductConversationTests: XCTestCase {
         let albumPrompt = prompts[2].system
         XCTAssertTrue(albumPrompt.contains("buildTravelAlbum(title, subtitle, dayThemes, selectedResultIds)"))
         XCTAssertTrue(albumPrompt.contains("id="), "candidate IDs are shown for the tool")
-        XCTAssertTrue(albumPrompt.contains("不要手写 AlbumDraft"), "fast album node no longer asks for a draft object")
+        XCTAssertTrue(albumPrompt.contains("工具参数只允许 title、subtitle、dayThemes、selectedResultIds"), "fast album node exposes only the strict tool arguments")
+        XCTAssertTrue(albumPrompt.contains("禁止输出或传入 draft"), "fast album node no longer asks for a draft object")
         XCTAssertFalse(albumPrompt.contains("TravelPlanAlbum JSON"), "fast album node no longer asks the model to hand-write the full album")
         XCTAssertLessThan(prompts[2].maxOutputTokens ?? Int.max, PlanningTokenBudget.fastAlbumOutputLimit(dayCount: request.tripDayCount))
         XCTAssertLessThanOrEqual(prompts[2].maxOutputTokens ?? Int.max, 768, "tool-call-only album node must be tightly bounded to avoid pseudo-tool loops")
@@ -2499,6 +3812,64 @@ final class ProductConversationTests: XCTestCase {
         XCTAssertEqual(restored.mode, .deep)
         XCTAssertEqual(restored.messages.count, 2)
         XCTAssertNotNil(restored.messages[1].album)
+    }
+
+    func testConversationStoreRestoresQuickPlanningStepTraceWithoutDeveloperDiagnostics() async throws {
+        let repo = try SwiftDataTripRepository(inMemory: true)
+        let searchIntents = #"{"searchIntents":[{"query":"杭州 西湖 酒店 餐厅"}]}"#
+        let itemPlan = """
+        {
+          "title": "杭州两日慢游",
+          "days": [
+            { "theme": "西湖晨景", "attractionIds": ["west-lake"], "restaurantIds": ["breakfast"] },
+            { "theme": "湖滨夜游", "attractionIds": ["hubin"], "restaurantIds": ["dinner"] }
+          ]
+        }
+        """
+        let finalProse = "已为你安排杭州两日慢游。"
+        let searchClient = RecordingSearchSkillProxyClient(results: [
+            SearchSkillResult(id: "west-lake", title: "西湖", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hubin", title: "湖滨步行街", snippet: "景点。", source: "flypig"),
+            SearchSkillResult(id: "hotel", title: "湖滨酒店", snippet: "住宿。", source: "flypig"),
+            SearchSkillResult(id: "breakfast", title: "清淡早餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "dinner", title: "清淡晚餐馆", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "lunch", title: "清淡午餐店", snippet: "餐厅。", source: "flypig"),
+            SearchSkillResult(id: "supper", title: "湖滨夜宵店", snippet: "餐厅。", source: "flypig")
+        ])
+        let engine = ScriptedLLMEngine(responses: [searchIntents, itemPlan, finalProse])
+        let conversationStore = ConversationStore(
+            engine: engine,
+            repository: repo,
+            fastPlanningLoop: FastPlanningAgentLoop(searchClient: searchClient)
+        )
+        let productStore = ProductStore(repository: repo, seedOnEmpty: false)
+        let request = PlanningRequest(
+            origin: "上海",
+            destinations: ["杭州"],
+            waypoints: [],
+            styleTags: .init(pace: "慢游", pacePercent: 0, themes: ["自然风光"], companions: "情侣", budget: "舒适"),
+            freeText: "轻松一点",
+            startDate: "2026-06-24",
+            endDate: "2026-06-25",
+            tripDayCount: 2,
+            memorySnapshot: ""
+        )
+
+        _ = await conversationStore.generatePlan(request: request, mode: .quick, store: productStore)
+        conversationStore.save()
+
+        let reloaded = ConversationStore(engine: ScriptedLLMEngine(responses: []), repository: repo)
+        let reply = try XCTUnwrap(reloaded.sessions.first?.messages.last)
+        XCTAssertEqual(reply.planningStepTrace.map(\.stage), [
+            .searchIntent,
+            .searchExecution,
+            .itemPlan,
+            .albumBuild,
+            .finalProse
+        ])
+        XCTAssertTrue(reply.planningStepTrace.allSatisfy { $0.state == .completed })
+        XCTAssertTrue(reply.planningDiagnostics.isEmpty, "raw developer diagnostics should not be persisted with ordinary history")
+        XCTAssertTrue(reply.developerPlanningDiagnostics(developerModeEnabled: true).isEmpty)
     }
 
     func testConversationStoreCreatesInitialSessionWhenHistoryIsEmpty() {

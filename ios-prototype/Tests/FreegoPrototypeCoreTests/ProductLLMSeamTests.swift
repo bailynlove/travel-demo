@@ -111,9 +111,18 @@ final class ProductLLMSeamTests: XCTestCase {
         XCTAssertEqual(firstFunction["name"] as? String, "buildTravelAlbum")
         let parameters = try XCTUnwrap(firstFunction["parameters"] as? [String: Any])
         let properties = try XCTUnwrap(parameters["properties"] as? [String: Any])
+        XCTAssertEqual(parameters["additionalProperties"] as? Bool, false)
+        XCTAssertEqual(Set(try XCTUnwrap(parameters["required"] as? [String])), ["title", "dayThemes", "selectedResultIds"])
         XCTAssertNotNil(properties["selectedResultIds"])
         XCTAssertNotNil(properties["dayThemes"])
+        XCTAssertNotNil(properties["title"])
+        XCTAssertNotNil(properties["subtitle"])
         XCTAssertNil(properties["draft"])
+        XCTAssertNil(properties["albumDraft"])
+        XCTAssertNil(properties["days"])
+        XCTAssertNil(properties["stops"])
+        XCTAssertNil(properties["sourceIds"])
+        XCTAssertNil(properties["resultIds"])
     }
 }
 

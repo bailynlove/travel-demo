@@ -769,6 +769,8 @@ public enum PlanningParseFailureReason: String, Equatable, Sendable {
     /// (distinct from the album-JSON parse reasons above, which still apply when
     /// JSON is present but malformed).
     case albumGenerationFailed
+    /// #172 — the final-prose node violated the bounded fast-planning protocol.
+    case finalProseFailed
 
     public var displayMessage: String {
         switch self {
@@ -780,38 +782,68 @@ public enum PlanningParseFailureReason: String, Equatable, Sendable {
         case .searchExecutionFailed: "搜索失败。"
         case .guideSummaryFailed: "攻略生成失败。"
         case .albumGenerationFailed: "专辑生成失败。"
+        case .finalProseFailed: "最终说明生成失败。"
         }
     }
 }
 
 public enum PlanningAgentLoopStage: String, Codable, CaseIterable, Equatable, Sendable {
+    case searchIntent = "search_intent"
+    case itemPlan = "item_plan"
+    case albumBuild = "album_build"
+    case finalProse = "final_prose"
+
+    /// Compatibility names kept for older tests/call sites while diagnostics and
+    /// new UI consume the canonical stage vocabulary.
     case searchDecomposition
     case searchExecution
     case guideSummary
     case albumGeneration
 
-    public var statusText: String {
+    public var canonicalStage: PlanningAgentLoopStage {
         switch self {
-        case .searchDecomposition:
-            "拆解搜索项目"
+        case .searchIntent, .searchDecomposition:
+            .searchIntent
+        case .searchExecution:
+            .searchExecution
+        case .itemPlan, .guideSummary:
+            .itemPlan
+        case .albumBuild, .albumGeneration:
+            .albumBuild
+        case .finalProse:
+            .finalProse
+        }
+    }
+
+    public var statusText: String {
+        switch canonicalStage {
+        case .searchIntent:
+            "识别搜索意图"
         case .searchExecution:
             "执行搜索"
-        case .guideSummary:
-            "整理攻略正文"
-        case .albumGeneration:
+        case .itemPlan:
+            "确定旅行项目"
+        case .albumBuild:
             "生成专辑"
+        case .finalProse:
+            "整理说明"
+        case .searchDecomposition, .guideSummary, .albumGeneration:
+            fatalError("canonicalStage never returns legacy stages")
         }
     }
 
     /// ADR-0006 — the bubble status-line phrase shown while a stage is active.
     /// Distinct from `statusText` (a short internal label): these are the exact
-    /// user-facing strings 正在规划搜索项 / 正在搜索 / 规划中 / 生成专辑中.
+    /// user-facing strings for quick-planning progress.
     public var statusLineText: String {
-        switch self {
-        case .searchDecomposition: "正在规划搜索项"
+        switch canonicalStage {
+        case .searchIntent: "正在规划搜索项"
         case .searchExecution: "正在搜索"
-        case .guideSummary: "规划中"
-        case .albumGeneration: "生成专辑中"
+        case .itemPlan: "规划中"
+        case .albumBuild: "生成专辑中"
+        case .finalProse: "整理说明中"
+        case .searchDecomposition, .guideSummary, .albumGeneration:
+            fatalError("canonicalStage never returns legacy stages")
         }
     }
 }
@@ -839,6 +871,10 @@ public struct SearchSkillRequest: Codable, Equatable, Sendable {
         self.limit = limit
     }
 
+    public func withLimit(_ limit: Int) -> SearchSkillRequest {
+        SearchSkillRequest(query: query, destination: destination, category: category, limit: limit)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case query
         case destination
@@ -848,11 +884,10 @@ public struct SearchSkillRequest: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        query = try container.decode(String.self, forKey: .query)
+        query = Self.sanitizeSearchText(try container.decode(String.self, forKey: .query))
 
-        let decodedDestination = try container.decodeIfPresent(String.self, forKey: .destination)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        destination = if let decodedDestination, !decodedDestination.isEmpty {
+        let decodedDestination = Self.sanitizeSearchText(try container.decodeIfPresent(String.self, forKey: .destination) ?? "")
+        destination = if !decodedDestination.isEmpty {
             decodedDestination
         } else {
             nil
@@ -868,6 +903,18 @@ public struct SearchSkillRequest: Codable, Equatable, Sendable {
 
         let decodedLimit = try container.decodeIfPresent(Int.self, forKey: .limit) ?? 5
         limit = decodedLimit > 0 ? decodedLimit : 5
+    }
+
+    /// Collapses all whitespace (including newlines/tabs/control chars) in a
+    /// search query or destination into single spaces. The model sometimes emits
+    /// a malformed multi-line "思考过程" around the search-task JSON; an embedded
+    /// newline in the query breaks the backend FlyAI CLI invocation
+    /// ("Command failed: flyai … --query …\n"). Sanitizing here keeps the
+    /// in-app recorded query clean and the request body single-line.
+    private static func sanitizeSearchText(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[^\S ]"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -947,9 +994,59 @@ public struct SearchSkillRawProvenance: Codable, Equatable, Sendable {
     }
 }
 
-public enum SearchSkillProxyError: Error, Equatable, Sendable {
+public struct SearchSkillFailureDetails: Codable, Equatable, Sendable {
+    public let exitCode: Int?
+    public let stderr: String?
+    public let stdout: String?
+    public let command: String?
+    public let subcommand: String?
+    public let category: String?
+    public let query: String?
+
+    public init(
+        exitCode: Int? = nil,
+        stderr: String? = nil,
+        stdout: String? = nil,
+        command: String? = nil,
+        subcommand: String? = nil,
+        category: String? = nil,
+        query: String? = nil
+    ) {
+        self.exitCode = exitCode
+        self.stderr = stderr
+        self.stdout = stdout
+        self.command = command
+        self.subcommand = subcommand
+        self.category = category
+        self.query = query
+    }
+
+    public var diagnosticText: String {
+        [
+            exitCode.map { "exitCode=\($0)" },
+            command.map { "command=\($0)" },
+            subcommand.map { "subcommand=\($0)" },
+            category.map { "category=\($0)" },
+            query.map { "query=\($0)" },
+            stderr.map { "stderr=\($0)" },
+            stdout.map { "stdout=\($0)" }
+        ].compactMap(\.self).joined(separator: "；")
+    }
+}
+
+public enum SearchSkillProxyError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidRequest(String)
-    case providerFailed(String)
+    case providerFailed(String, details: SearchSkillFailureDetails? = nil)
+
+    public var description: String {
+        switch self {
+        case .invalidRequest(let message):
+            return message
+        case .providerFailed(let message, let details):
+            let diagnosticText = details?.diagnosticText ?? ""
+            return diagnosticText.isEmpty ? message : "\(message)（\(diagnosticText)）"
+        }
+    }
 }
 
 public protocol SearchSkillProxyClient: Sendable {
@@ -1005,13 +1102,14 @@ public struct BackendSearchSkillProxyClient: SearchSkillProxyClient {
         let results: [SearchSkillResult]?
         let error: String?
         let message: String?
+        let details: SearchSkillFailureDetails?
 
         func errorForStatus(_ status: Int) -> SearchSkillProxyError {
             let text = message ?? error ?? "search failed with HTTP \(status)"
             if error == "invalid_search_request" {
                 return .invalidRequest(text)
             }
-            return .providerFailed(text)
+            return .providerFailed(text, details: details)
         }
     }
 }
@@ -1056,6 +1154,7 @@ private final class PlanningStreamTextBuffer: @unchecked Sendable {
 public struct FastPlanningAgentLoop: Sendable {
     public let failingStage: PlanningAgentLoopStage?
     private let searchClient: any SearchSkillProxyClient
+    private static let maxSearchRetriesPerTask = 3
 
     public init(
         failingStage: PlanningAgentLoopStage? = nil,
@@ -1073,8 +1172,9 @@ public struct FastPlanningAgentLoop: Sendable {
         onStage: (@Sendable (PlanningAgentLoopStage) -> Void)? = nil,
         onThinkingToken: (@Sendable (PlanningAgentLoopStage, String) -> Void)? = nil
     ) async -> PlanningOutcome {
-        let decomposition = await enter(.searchDecomposition, onProgress: onProgress, onStage: onStage)
-        if let failure = failureIfRequested(.searchDecomposition, text: decomposition) { return failure }
+        let request = Self.normalizedPlanningRequest(request)
+        let decomposition = await enter(.searchIntent, onProgress: onProgress, onStage: onStage)
+        if let failure = failureIfRequested(.searchIntent, text: decomposition) { return failure }
 
         // #124 — stream stage-1 (search-task) output token-by-token into the
         // folded detail, so the user sees progress arrive instead of a frozen
@@ -1084,7 +1184,7 @@ public struct FastPlanningAgentLoop: Sendable {
         if let onThinkingToken {
             searchTaskOnToken = { chunk in
                 streamedSearchTaskText.append(chunk)
-                onThinkingToken(.searchDecomposition, chunk)
+                onThinkingToken(.searchIntent, chunk)
             }
         } else {
             searchTaskOnToken = nil
@@ -1098,28 +1198,28 @@ public struct FastPlanningAgentLoop: Sendable {
         if searchTaskOnToken == nil {
             let rawSearchTaskThinking = taskResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rawSearchTaskThinking.isEmpty {
-                onProgress?(PlanningAgentLoopProgress(stage: .searchDecomposition, text: "\(rawSearchTaskThinking)\n"))
+                onProgress?(PlanningAgentLoopProgress(stage: .searchIntent, text: "\(rawSearchTaskThinking)\n"))
             }
         }
         let rawSearchTaskText = taskResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let streamedSearchTaskRawText = streamedSearchTaskText.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let searchTasks = Self.searchTasks(from: rawSearchTaskText) ?? Self.searchTasks(from: streamedSearchTaskRawText),
-              !searchTasks.isEmpty else {
+        guard let searchPlan = Self.searchPlan(from: rawSearchTaskText, request: request) ?? Self.searchPlan(from: streamedSearchTaskRawText, request: request),
+              !searchPlan.tasks.isEmpty else {
             return .parseFailure(
                 rawResearch: rawSearchTaskText.isEmpty ? streamedSearchTaskRawText : rawSearchTaskText,
                 reason: .searchTaskDecompositionFailed,
                 taskResponse.metrics
             )
         }
+        let searchTasks = Self.pacedSearchTasks(searchPlan.tasks, for: request)
 
         let execution = await enter(.searchExecution, onProgress: onProgress, onStage: onStage)
         if let failure = failureIfRequested(.searchExecution, text: execution) { return failure }
         var searchResultSets: [SearchResultSet] = []
         do {
             for task in searchTasks {
-                onProgress?(PlanningAgentLoopProgress(stage: .searchExecution, text: "执行搜索：\(task.query)"))
-                let results = try await searchClient.search(task)
-                searchResultSets.append(SearchResultSet(task: task, results: results))
+                let resultSet = try await searchResultSet(for: task, onProgress: onProgress)
+                searchResultSets.append(resultSet)
             }
         } catch {
             return .parseFailure(
@@ -1129,17 +1229,76 @@ public struct FastPlanningAgentLoop: Sendable {
             )
         }
 
-        let guide = await enter(.guideSummary, onProgress: onProgress, onStage: onStage)
-        if let failure = failureIfRequested(.guideSummary, text: guide) { return failure }
+        let guide = await enter(.itemPlan, onProgress: onProgress, onStage: onStage)
+        if let failure = failureIfRequested(.itemPlan, text: guide) { return failure }
         let guideResponse = await engine.generate(
-            Prompt(system: Self.guideSummaryPrompt(for: request, searchResultSets: searchResultSets), estimatedTokens: 512, maxOutputTokens: PlanningTokenBudget.fastGuideOutputLimit),
+            Prompt(
+                system: searchPlan.usesHostCompletedIntents
+                    ? Self.itemSelectionPrompt(for: request, searchResultSets: searchResultSets)
+                    : Self.guideSummaryPrompt(for: request, searchResultSets: searchResultSets),
+                estimatedTokens: 512,
+                maxOutputTokens: PlanningTokenBudget.fastGuideOutputLimit
+            ),
             mode: .nonThinking,
             tools: [],
-            onToken: onGuideSummary
+            onToken: searchPlan.usesHostCompletedIntents ? nil : onGuideSummary
         )
 
-        let album = await enter(.albumGeneration, onProgress: onProgress, onStage: onStage)
-        if let failure = failureIfRequested(.albumGeneration, text: album) { return failure }
+        if searchPlan.usesHostCompletedIntents,
+           let itemPlan = Self.itemPlan(from: guideResponse.text)
+                ?? Self.synthesizedItemPlan(for: request, searchResultSets: searchResultSets, modelText: guideResponse.text) {
+            let albumBuild = await enter(.albumBuild, onProgress: onProgress, onStage: onStage)
+            if let failure = failureIfRequested(.albumBuild, text: albumBuild) { return failure }
+            guard let album = Self.album(from: itemPlan, request: request, searchResultSets: searchResultSets) else {
+                return .parseFailure(
+                    rawResearch: Self.safeItemPlanFailureText(from: guideResponse.text),
+                    reason: .albumGenerationFailed,
+                    guideResponse.metrics ?? taskResponse.metrics
+                )
+            }
+            let finalProse = await enter(.finalProse, onProgress: onProgress, onStage: onStage)
+            if let failure = failureIfRequested(.finalProse, text: finalProse) { return failure }
+            let finalProseResponse = await engine.generate(
+                Prompt(
+                    system: Self.finalProsePrompt(
+                        for: request,
+                        album: album,
+                        itemPlan: itemPlan,
+                        searchResultSets: searchResultSets
+                    ),
+                    estimatedTokens: 384,
+                    maxOutputTokens: 768
+                ),
+                mode: .nonThinking,
+                tools: [],
+                onToken: nil
+            )
+            let rawFinalProse = finalProseResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let safeFinalProse = Self.safeFinalProseText(
+                rawFinalProse,
+                album: album,
+                searchResultSets: searchResultSets
+            ) else {
+                return .parseFailure(
+                    rawResearch: Self.safeFinalProseFailureText(from: rawFinalProse),
+                    reason: .finalProseFailed,
+                    finalProseResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics
+                )
+            }
+            onGuideSummary?(safeFinalProse)
+            return .success(album.planningOutput(request: request), finalProseResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
+        }
+
+        if searchPlan.usesHostCompletedIntents {
+            return .parseFailure(
+                rawResearch: Self.safeItemPlanFailureText(from: guideResponse.text),
+                reason: .albumGenerationFailed,
+                guideResponse.metrics ?? taskResponse.metrics
+            )
+        }
+
+        let album = await enter(.albumBuild, onProgress: onProgress, onStage: onStage)
+        if let failure = failureIfRequested(.albumBuild, text: album) { return failure }
         // #151/#153 — stream the album-generation output into the folded thinking
         // too, so truncation is observable in the UI (the draft itself is still
         // hidden from the body once parsed).
@@ -1148,7 +1307,7 @@ public struct FastPlanningAgentLoop: Sendable {
         if let onThinkingToken {
             albumOnToken = { chunk in
                 streamedAlbumText.append(chunk)
-                onThinkingToken(.albumGeneration, chunk)
+                onThinkingToken(.albumBuild, chunk)
             }
         } else {
             albumOnToken = nil
@@ -1176,7 +1335,7 @@ public struct FastPlanningAgentLoop: Sendable {
             from: albumResponse,
             streamedText: streamedAlbumRawText,
             request: request,
-            sourceCandidates: Self.albumToolSources(from: searchResultSets, minCount: request.tripDayCount)
+            sourceCandidates: Self.albumToolSources(from: searchResultSets, minCount: Self.targetAlbumStopCount(for: request))
         ) {
             return .success(album.planningOutput(request: request), albumResponse.metrics ?? guideResponse.metrics ?? taskResponse.metrics)
         }
@@ -1205,6 +1364,44 @@ public struct FastPlanningAgentLoop: Sendable {
         }
     }
 
+    private func searchResultSet(
+        for task: SearchSkillRequest,
+        onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)?
+    ) async throws -> SearchResultSet {
+        var lastError: Error?
+        for retryIndex in 0...Self.maxSearchRetriesPerTask {
+            let progressText = if retryIndex == 0 {
+                "执行搜索：\(task.query)"
+            } else {
+                "执行搜索（重试 \(retryIndex)/\(Self.maxSearchRetriesPerTask)）：\(task.query)"
+            }
+            onProgress?(PlanningAgentLoopProgress(stage: .searchExecution, text: progressText))
+            do {
+                let results = try await searchClient.search(task)
+                onProgress?(PlanningAgentLoopProgress(
+                    stage: .searchExecution,
+                    text: "搜索完成：category=\(task.category) query=\(task.query) results=\(results.count)"
+                ))
+                return SearchResultSet(task: task, results: results)
+            } catch {
+                lastError = error
+                if retryIndex < Self.maxSearchRetriesPerTask {
+                    onProgress?(PlanningAgentLoopProgress(
+                        stage: .searchExecution,
+                        text: "搜索失败，准备重试 \(retryIndex + 1)/\(Self.maxSearchRetriesPerTask)：\(task.query)｜\(error)"
+                    ))
+                }
+            }
+        }
+        if let lastError {
+            onProgress?(PlanningAgentLoopProgress(
+                stage: .searchExecution,
+                text: "retry_exhausted category=\(task.category) query=\(task.query) attempts=\(Self.maxSearchRetriesPerTask + 1) error=\(lastError)"
+            ))
+        }
+        throw lastError ?? SearchSkillProxyError.providerFailed("search failed")
+    }
+
     private func enter(
         _ stage: PlanningAgentLoopStage,
         onProgress: (@Sendable (PlanningAgentLoopProgress) -> Void)?,
@@ -1219,7 +1416,7 @@ public struct FastPlanningAgentLoop: Sendable {
     }
 
     private func failureIfRequested(_ stage: PlanningAgentLoopStage, text: String) -> PlanningOutcome? {
-        guard failingStage == stage else { return nil }
+        guard failingStage?.canonicalStage == stage.canonicalStage else { return nil }
         return .parseFailure(
             rawResearch: "\(text)\n\(stage.statusText)失败，请重试。",
             reason: Self.failureReason(for: stage),
@@ -1229,50 +1426,195 @@ public struct FastPlanningAgentLoop: Sendable {
 
     private static func failureReason(for stage: PlanningAgentLoopStage) -> PlanningParseFailureReason {
         switch stage {
-        case .searchDecomposition: .searchTaskDecompositionFailed
+        case .searchIntent, .searchDecomposition: .searchTaskDecompositionFailed
         case .searchExecution: .searchExecutionFailed
-        case .guideSummary: .guideSummaryFailed
-        case .albumGeneration: .albumGenerationFailed
+        case .itemPlan, .guideSummary: .guideSummaryFailed
+        case .albumBuild, .albumGeneration: .albumGenerationFailed
+        case .finalProse: .finalProseFailed
         }
+    }
+
+    private static func normalizedPlanningRequest(_ request: PlanningRequest) -> PlanningRequest {
+        guard request.destinations.isEmpty,
+              let destination = inferredDestination(from: request.freeText)
+        else { return request }
+        return PlanningRequest(
+            origin: request.origin,
+            destinations: [destination],
+            waypoints: request.waypoints,
+            styleTags: request.styleTags,
+            freeText: request.freeText,
+            startDate: request.startDate,
+            endDate: request.endDate,
+            tripDayCount: request.tripDayCount,
+            memorySnapshot: request.memorySnapshot
+        )
     }
 
     private static func searchTaskPrompt(for request: PlanningRequest) -> String {
         let destination = request.destinations.joined(separator: "、")
         let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
+        let minimumLimit = minimumSearchLimit(for: request)
         return """
         快速模式：请把生成规划页面的信息拆解成需要搜索的项目。
         目的地：\(destination)
         天数：\(request.tripDayCount)
         主题：\(themes)
+        节奏强度：\(request.styleTags.pacePercent)%（越接近 100% 越偏特种兵）
         偏好：\(request.freeText)
 
-        你不直接联网，不调用任何 API key、endpoint、工具函数或 flypig CLI；你只输出结构化搜索任务，Swift 会读取后交给后端 flypig 搜索 skill 执行。禁止编造 API key、endpoint 或直接工具调用。
+        你不直接联网，不调用任何 API key、endpoint、工具函数或 flypig CLI；你只输出轻量搜索意图 searchIntents，Swift 会从创建表单补齐 destination、天数、节奏、limit、默认 category 后交给后端 flypig 搜索 skill 执行。禁止编造 API key、endpoint 或直接工具调用。
 
-        flypig 搜索任务契约 —— 每个任务对象字段：
+        flypig 搜索意图契约 —— 每个对象字段：
         - query：搜索词，结合目的地与偏好，尽量具体可被搜索引擎检索。
-        - destination：目的地（单个城市/区域名），无明确目的地时留空字符串。
-        - category：搜索意图，只能是 "poi" 或 "guide"。
-          · poi：地点、餐厅、景点、日落点等可定位的兴趣点。
-          · guide：行程、路线、主题、攻略策略类问题。
-        - limit：希望返回的条数，默认 3。
+        - category：可选；只在非常明确时填写 "poi"、"guide"、"lodging"、"restaurant"、"transportation"。不确定时省略，Swift 会推断。
+        - 不要输出 destination、limit、tripDayCount、pace；这些由 Swift 从表单补齐。本次 limit 至少 \(minimumLimit)。
 
         示例（请根据本次目的地与偏好改写 query，不要照抄）：
-        poi：{"query":"广州西关美食漫步 老字号轻食","destination":"广州","category":"poi","limit":3}
-        poi：{"query":"广州情侣浪漫日落观景点 珠江傍晚","destination":"广州","category":"poi","limit":3}
-        guide：{"query":"广州两日美食与日落路线规划 情侣","destination":"广州","category":"guide","limit":2}
+        poi：{"query":"西关美食漫步 老字号轻食","category":"restaurant"}
+        poi：{"query":"情侣浪漫日落观景点 珠江傍晚","category":"poi"}
+        guide：{"query":"两日美食与日落路线规划 情侣","category":"guide"}
 
-        不要输出思考过程，直接输出一个完整、真实 JSON 对象：{"searchTasks":[{"query":"...","destination":"...","category":"poi","limit":3}]}。
-        不要把 JSON 包成字符串，不要转义双引号；禁止输出 {\"searchTasks\":...} 这种转义 JSON。
+        不要输出思考过程，直接输出一个完整、真实 JSON 对象：{"searchIntents":[{"query":"...","category":"poi"}]}。
+        禁止输出顶层数组，禁止输出 searchTasks，禁止输出 request_buildTravelAlbum/buildTravelAlbum/Tool Call/请确认。
+        不要把 JSON 包成字符串，不要转义双引号；禁止输出 {\"searchIntents\":...} 这种转义 JSON。
         """
+    }
+
+    private static func pacedSearchTasks(_ tasks: [SearchSkillRequest], for request: PlanningRequest) -> [SearchSkillRequest] {
+        let minimumLimit = minimumSearchLimit(for: request)
+        var seenQueries: Set<String> = []
+        var paced = tasks.compactMap { task -> SearchSkillRequest? in
+            let query = task.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty, !seenQueries.contains(query) else { return nil }
+            seenQueries.insert(query)
+            return task.withLimit(max(task.limit, minimumLimit))
+        }
+
+        let minimumTaskCount = minimumSearchTaskCount(for: request)
+        for task in supplementalSearchTasks(for: request) where paced.count < minimumTaskCount {
+            guard !seenQueries.contains(task.query) else { continue }
+            seenQueries.insert(task.query)
+            paced.append(task.withLimit(max(task.limit, minimumLimit)))
+        }
+        return paced
+    }
+
+    private static func minimumSearchLimit(for request: PlanningRequest) -> Int {
+        if request.styleTags.pacePercent >= 80 { return 6 }
+        if request.styleTags.pacePercent >= 50 { return 4 }
+        return 3
+    }
+
+    private static func minimumSearchTaskCount(for request: PlanningRequest) -> Int {
+        guard request.styleTags.pacePercent >= 80 else { return 1 }
+        return min(4, max(2, request.tripDayCount))
+    }
+
+    private static func supplementalSearchTasks(for request: PlanningRequest) -> [SearchSkillRequest] {
+        let destination = request.destinations.first ?? request.destinations.joined(separator: "、")
+        let themes = request.styleTags.themes.isEmpty ? "高强度行程" : request.styleTags.themes.joined(separator: " ")
+        guard !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return [
+            SearchSkillRequest(
+                query: "\(destination) \(themes) \(request.tripDayCount)天 特种兵 景点 餐厅 夜间活动",
+                destination: destination,
+                category: "poi",
+                limit: minimumSearchLimit(for: request)
+            ),
+            SearchSkillRequest(
+                query: "\(destination) \(themes) \(request.tripDayCount)天 高强度 路线 交通 衔接",
+                destination: destination,
+                category: "guide",
+                limit: minimumSearchLimit(for: request)
+            )
+        ]
     }
 
     private struct SearchTaskEnvelope: Codable {
         let searchTasks: [SearchSkillRequest]
     }
 
+    private struct SearchIntentEnvelope: Codable {
+        let searchIntents: [SearchIntent]
+    }
+
+    private struct SearchIntent: Codable {
+        let query: String
+        let category: String?
+    }
+
+    private struct SearchPlan {
+        let tasks: [SearchSkillRequest]
+        let usesHostCompletedIntents: Bool
+    }
+
     private struct SearchResultSet: Codable {
         let task: SearchSkillRequest
         let results: [SearchSkillResult]
+    }
+
+    private struct TravelItemPlan: Decodable {
+        let title: String
+        let subtitle: String?
+        let days: [TravelItemPlanDay]
+
+        init(title: String, subtitle: String?, days: [TravelItemPlanDay]) {
+            self.title = title
+            self.subtitle = subtitle
+            self.days = days
+        }
+    }
+
+    private struct TravelItemPlanDay: Decodable {
+        let theme: String?
+        let hotelIds: [String]
+        let lodgingIds: [String]
+        let restaurantIds: [String]
+        let attractionIds: [String]
+        let activityIds: [String]
+        let transportationIds: [String]
+
+        init(
+            theme: String?,
+            hotelIds: [String] = [],
+            lodgingIds: [String] = [],
+            restaurantIds: [String] = [],
+            attractionIds: [String] = [],
+            activityIds: [String] = [],
+            transportationIds: [String] = []
+        ) {
+            self.theme = theme
+            self.hotelIds = hotelIds
+            self.lodgingIds = lodgingIds
+            self.restaurantIds = restaurantIds
+            self.attractionIds = attractionIds
+            self.activityIds = activityIds
+            self.transportationIds = transportationIds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case theme
+            case hotelIds
+            case lodgingIds
+            case restaurantIds
+            case attractionIds
+            case activityIds
+            case transportationIds
+            case transportIds
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            theme = try container.decodeIfPresent(String.self, forKey: .theme)
+            hotelIds = try container.decodeIfPresent([String].self, forKey: .hotelIds) ?? []
+            lodgingIds = try container.decodeIfPresent([String].self, forKey: .lodgingIds) ?? []
+            restaurantIds = try container.decodeIfPresent([String].self, forKey: .restaurantIds) ?? []
+            attractionIds = try container.decodeIfPresent([String].self, forKey: .attractionIds) ?? []
+            activityIds = try container.decodeIfPresent([String].self, forKey: .activityIds) ?? []
+            transportationIds = try container.decodeIfPresent([String].self, forKey: .transportationIds)
+                ?? (try container.decodeIfPresent([String].self, forKey: .transportIds) ?? [])
+        }
     }
 
     private static func guideSummaryPrompt(for request: PlanningRequest, searchResultSets: [SearchResultSet]) -> String {
@@ -1304,6 +1646,143 @@ public struct FastPlanningAgentLoop: Sendable {
         """
     }
 
+    private static func itemSelectionPrompt(for request: PlanningRequest, searchResultSets: [SearchResultSet]) -> String {
+        let destination = request.destinations.joined(separator: "、")
+        let themes = request.styleTags.themes.isEmpty ? "未指定" : request.styleTags.themes.joined(separator: "、")
+        let candidates = albumToolSources(from: searchResultSets, minCount: targetAlbumStopCount(for: request)).prefix(max(10, targetAlbumStopCount(for: request))).map { candidate in
+            "- id=\(candidate.id)｜category=\(candidate.category)｜\(candidate.title)：\(candidate.snippet)"
+        }.joined(separator: "\n")
+
+        return """
+        快速模式 item plan 选择阶段。
+        你只从候选资料里选择每天的旅行项目词语和候选 ID，不生成完整攻略段落，不询问用户确认，不输出 Plan A/Plan B，不声明将调用工具。
+
+        PlanningRequest：
+        - 目的地：\(destination)
+        - 天数：\(request.tripDayCount)
+        - 主题：\(themes)
+        - 节奏：\(request.styleTags.pacePercent)% / \(request.styleTags.pace)
+        - 偏好：\(request.freeText)
+
+        候选搜索资料：
+        \(candidates.isEmpty ? "（无）" : candidates)
+
+        只输出 JSON：
+        {
+          "title": "旅行专辑标题",
+          "subtitle": "一句短副标题",
+          "days": [
+            {
+              "theme": "当天短主题",
+              "hotelIds": ["候选住宿 id，可省略，Swift 会补齐至少一个酒店"],
+              "restaurantIds": ["每天 1-2 个餐厅 id"],
+              "attractionIds": ["景点/活动 id"],
+              "transportationIds": ["交通 id，可省略"]
+            }
+          ]
+        }
+        days 必须按天数给出。所有 id 必须来自候选搜索资料。
+        """
+    }
+
+    private static func finalProsePrompt(
+        for request: PlanningRequest,
+        album: TravelPlanAlbum,
+        itemPlan: TravelItemPlan,
+        searchResultSets: [SearchResultSet]
+    ) -> String {
+        let dayLines = album.trip.days.map { day in
+            let stops = day.stops.map { "\($0.time) \($0.kind.rawValue) \($0.name)" }.joined(separator: "；")
+            return "Day \(day.id + 1) \(day.city) \(day.theme)：\(stops)"
+        }.joined(separator: "\n")
+        let allowedNames = savedAlbumStopNames(for: album).sorted().joined(separator: "、")
+        let unadoptedNames = unadoptedSearchResultTitles(album: album, searchResultSets: searchResultSets)
+            .sorted()
+            .joined(separator: "、")
+        return """
+        基于 canonical saved album 写简洁中文说明。
+        专辑已由 Swift 构建并保存；不要修改项目，不要输出 JSON，不要输出工具参数，不要提 selectedResultIds。
+        只能提及已保存专辑内的具体酒店、餐厅、景点、交通项目：\(allowedNames)
+        禁止新增未保存的具体项目；这些搜索候选未被专辑采用，不能出现在正文中：\(unadoptedNames)
+        禁止请求用户确认，禁止输出 Plan A/Plan B/Tool Call。
+        用户偏好：\(request.freeText)
+        item plan title：\(itemPlan.title)
+
+        canonical saved album：
+        \(album.title)
+        \(dayLines)
+
+        输出 1 段到 2 段，说明怎么玩、为什么这样排、必要提醒。保持简洁。
+        """
+    }
+
+    private static func safeFinalProseText(
+        _ text: String,
+        album: TravelPlanAlbum,
+        searchResultSets: [SearchResultSet]
+    ) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if containsDecisionPrompt(trimmed) {
+            return nil
+        }
+        if trimmed.isEmpty {
+            return fallbackFinalProse(for: album)
+        }
+        let forbiddenNames = unadoptedSearchResultTitles(album: album, searchResultSets: searchResultSets)
+        if forbiddenNames.contains(where: { forbiddenName in
+            trimmed.localizedCaseInsensitiveContains(forbiddenName)
+        }) {
+            return fallbackFinalProse(for: album)
+        }
+        return trimmed
+    }
+
+    private static func safeFinalProseFailureText(from text: String) -> String {
+        if containsDecisionPrompt(text) {
+            return "final_prose 阶段输出了用户决策式文本，未生成可展示说明。"
+        }
+        return "final_prose 阶段未生成可展示说明。"
+    }
+
+    private static func fallbackFinalProse(for album: TravelPlanAlbum) -> String {
+        let daySummaries = album.trip.days.map { day in
+            let names = day.stops.map(\.name).joined(separator: "、")
+            return "Day \(day.id + 1) \(day.city)：\(names)"
+        }.joined(separator: "；")
+        return "已按保存的专辑生成路线：\(daySummaries)。"
+    }
+
+    private static func savedAlbumStopNames(for album: TravelPlanAlbum) -> Set<String> {
+        Set(album.trip.days.flatMap { day in
+            day.stops.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }.filter { !$0.isEmpty })
+    }
+
+    private static func unadoptedSearchResultTitles(
+        album: TravelPlanAlbum,
+        searchResultSets: [SearchResultSet]
+    ) -> Set<String> {
+        let savedNames = savedAlbumStopNames(for: album)
+        let candidates = searchResultSets.flatMap(\.results).map { result in
+            result.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return Set(candidates.filter { title in
+            !title.isEmpty && !savedNames.contains(title)
+        })
+    }
+
+    private static func safeItemPlanFailureText(from text: String) -> String {
+        if containsDecisionPrompt(text) {
+            return "item plan 阶段输出了用户决策式文本，未生成可执行项目计划。"
+        }
+        return "item plan 阶段未生成可执行项目计划。"
+    }
+
+    private static func containsDecisionPrompt(_ text: String) -> Bool {
+        let markers = ["请确认", "是否直接", "是否使用", "Plan A", "Plan B", "Tool Call", "我将调用", "以下参数"]
+        return markers.contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
     private static func albumGenerationPrompt(
         for request: PlanningRequest,
         guideSummary: String,
@@ -1315,14 +1794,15 @@ public struct FastPlanningAgentLoop: Sendable {
         // host exposes only candidate IDs, and if Search returns no concrete
         // rows we fall back to the already-decoded search tasks instead of
         // asking the model to hand-write days/stops JSON.
-        let candidates = albumToolSources(from: searchResultSets, minCount: request.tripDayCount).prefix(6).map { candidate in
+        let targetStopCount = targetAlbumStopCount(for: request)
+        let candidates = albumToolSources(from: searchResultSets, minCount: targetStopCount).prefix(max(6, targetStopCount)).map { candidate in
             "- id=\(candidate.id)｜\(candidate.title)：\(candidate.snippet)"
         }.joined(separator: "\n")
 
         return """
-        快速模式结构化旅行专辑草稿生成 Skill。
-        你在端侧运行，只能根据本次 PlanningRequest、攻略正文摘要和候选搜索资料生成 compact AlbumDraft。
-        不要输出解释、不要输出 Markdown 正文。最终必须调用宿主工具 buildTravelAlbum；Swift 会执行工具，把 AlbumDraft 构建为正式旅行专辑并保存。
+        快速模式旅行专辑生成 Skill。
+        你在端侧运行，根据本次 PlanningRequest、攻略正文摘要和候选搜索资料，只通过调用宿主工具 buildTravelAlbum 来生成旅行专辑。
+        不要输出解释、不要输出 Markdown 正文、不要输出 JSON 围栏。Swift 会执行工具并根据你选择的 selectedResultIds 构建正式旅行专辑并保存。
 
         PlanningRequest：
         - 出发地：\(request.origin)
@@ -1340,8 +1820,20 @@ public struct FastPlanningAgentLoop: Sendable {
         \(candidates.isEmpty ? "（无）" : candidates)
 
         可用宿主工具由 MNN tools 模板注入：buildTravelAlbum(title, subtitle, dayThemes, selectedResultIds)。
-        最后只调用一次 buildTravelAlbum，不要直接输出 JSON 围栏。你只需要给标题、可选副标题、每天主题 dayThemes，以及按行程顺序选择候选搜索资料 id：selectedResultIds。不要输出 days/stops，不要手写 AlbumDraft 或 TravelPlanAlbum；Swift 会根据 selectedResultIds 构建天数、停留点、类型、时间和专辑卡片并保存。selectedResultIds 必须来自上方候选搜索资料的 id，数量至少等于天数，内容必须来自本次研究结果，不要套用固定模板。
+        最后只调用一次 buildTravelAlbum，不要直接输出 JSON 围栏。工具参数只允许 title、subtitle、dayThemes、selectedResultIds；其中 title、dayThemes、selectedResultIds 必须提供，subtitle 可省略。禁止输出或传入 draft、albumDraft、AlbumDraft、arguments、days、stops、sourceIds、resultIds 等任何其他参数。dayThemes 必须按天数给出每天短主题；selectedResultIds 必须来自上方候选搜索资料的 id，按行程顺序排列，数量至少 \(targetStopCount) 个。Swift 会根据 selectedResultIds 构建天数、停留点、类型、时间和专辑卡片并保存。
         """
+    }
+
+    private static func targetAlbumStopCount(for request: PlanningRequest) -> Int {
+        let dayCount = max(1, request.tripDayCount)
+        let stopsPerDay = if request.styleTags.pacePercent >= 80 {
+            3
+        } else if request.styleTags.pacePercent >= 50 {
+            2
+        } else {
+            1
+        }
+        return dayCount * stopsPerDay
     }
 
     private static func albumToolSources(
@@ -1369,12 +1861,14 @@ public struct FastPlanningAgentLoop: Sendable {
                 uniqueID = candidate
             }
             seenIDs.insert(uniqueID)
-            sources.append(TravelAlbumToolSourceCandidate(
+            let source = TravelAlbumToolSourceCandidate(
                 id: uniqueID,
                 title: title,
                 category: category,
                 snippet: snippet
-            ))
+            )
+            guard source.isUsableAlbumStopSource else { return }
+            sources.append(source)
         }
 
         for set in searchResultSets {
@@ -1492,7 +1986,7 @@ public struct FastPlanningAgentLoop: Sendable {
         if text.contains("住") || text.contains("酒店") || text.localizedCaseInsensitiveContains("hotel") {
             return .lodging
         }
-        if text.contains("餐") || text.contains("饭") || text.contains("火锅") || text.contains("美食") || text.localizedCaseInsensitiveContains("food") {
+        if isRestaurantText(text) {
             return .restaurant
         }
         if text.contains("交通") || text.contains("机场") || text.contains("火车") {
@@ -1508,9 +2002,434 @@ public struct FastPlanningAgentLoop: Sendable {
         ["09:00", "14:00", "18:00", "20:00"][min(stopIndex, 3)]
     }
 
+    private static func album(
+        from itemPlan: TravelItemPlan,
+        request: PlanningRequest,
+        searchResultSets: [SearchResultSet]
+    ) -> TravelPlanAlbum? {
+        let requestedDayCount = max(1, request.tripDayCount)
+        guard !request.destinations.isEmpty else { return nil }
+        var candidates = albumToolSources(from: searchResultSets, minCount: targetAlbumStopCount(for: request))
+        if requiresIntercityTransport(for: request), !candidates.contains(where: { albumKind(for: $0) == .transportation }),
+           let intercity = intercityTransportCandidate(for: request) {
+            candidates.insert(intercity, at: 0)
+        }
+        guard !candidates.isEmpty else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        let lodgingCandidates = candidates.filter { albumKind(for: $0) == .lodging }
+        let restaurantCandidates = candidates.filter { albumKind(for: $0) == .restaurant }
+        let transportationCandidates = candidates.filter { albumKind(for: $0) == .transportation }
+        let needsIntercityTransport = requiresIntercityTransport(for: request)
+        guard !lodgingCandidates.isEmpty,
+              restaurantCandidates.count >= targetRestaurantStopCountPerDay(for: request),
+              !needsIntercityTransport || !transportationCandidates.isEmpty else { return nil }
+
+        var usedIDs: Set<String> = []
+        var didUseLodging = false
+        var didUseIntercityTransport = false
+
+        func candidate(for id: String) -> TravelAlbumToolSourceCandidate? {
+            guard let candidate = byID[id], !usedIDs.contains(candidate.id) else { return nil }
+            return candidate
+        }
+
+        func takeFirst(kind: StopKind) -> TravelAlbumToolSourceCandidate? {
+            guard let found = candidates.first(where: { albumKind(for: $0) == kind && !usedIDs.contains($0.id) }) else {
+                return nil
+            }
+            usedIDs.insert(found.id)
+            return found
+        }
+
+        func takeReusable(kind: StopKind, excluding excludedIDs: Set<String> = []) -> TravelAlbumToolSourceCandidate? {
+            candidates.first { albumKind(for: $0) == kind && !excludedIDs.contains($0.id) }
+                ?? candidates.first { albumKind(for: $0) == kind }
+        }
+
+        func takeFirstSupplementalNonMeal() -> TravelAlbumToolSourceCandidate? {
+            guard let found = candidates.first(where: { candidate in
+                guard !usedIDs.contains(candidate.id) else { return false }
+                let kind = albumKind(for: candidate)
+                guard kind != .restaurant else { return false }
+                return kind != .lodging || !didUseLodging
+            }) else {
+                return nil
+            }
+            usedIDs.insert(found.id)
+            if albumKind(for: found) == .lodging { didUseLodging = true }
+            return found
+        }
+
+        func takeReusableSupplementalNonMeal(excluding excludedIDs: Set<String> = []) -> TravelAlbumToolSourceCandidate? {
+            lodgingCandidates.first { !excludedIDs.contains($0.id) }
+                ?? candidates.first { candidate in
+                    let kind = albumKind(for: candidate)
+                    return kind != .restaurant && kind != .transportation && !excludedIDs.contains(candidate.id)
+                }
+                ?? candidates.first { albumKind(for: $0) != .restaurant && !excludedIDs.contains($0.id) }
+                ?? lodgingCandidates.first
+                ?? candidates.first { albumKind(for: $0) != .restaurant }
+        }
+
+        let days = (0..<requestedDayCount).compactMap { dayIndex -> AlbumDraft.Day? in
+            let planDay = itemPlan.days.indices.contains(dayIndex) ? itemPlan.days[dayIndex] : nil
+            var dayCandidates: [TravelAlbumToolSourceCandidate] = []
+
+            func appendIDs(_ ids: [String], matching kind: StopKind? = nil, limit: Int? = nil) {
+                var appended = 0
+                for id in ids {
+                    guard limit.map({ appended < $0 }) ?? true,
+                          let selected = candidate(for: id),
+                          kind.map({ albumKind(for: selected) == $0 }) ?? true
+                    else { continue }
+                    usedIDs.insert(selected.id)
+                    if albumKind(for: selected) == .lodging { didUseLodging = true }
+                    if albumKind(for: selected) == .transportation { didUseIntercityTransport = true }
+                    dayCandidates.append(selected)
+                    appended += 1
+                }
+            }
+
+            appendIDs(planDay?.transportationIds ?? [], matching: .transportation, limit: dayIndex == 0 ? 1 : 0)
+            if needsIntercityTransport, dayIndex == 0, !didUseIntercityTransport {
+                guard let transportation = takeFirst(kind: .transportation) else { return nil }
+                didUseIntercityTransport = true
+                dayCandidates.append(transportation)
+            }
+            appendIDs((planDay?.attractionIds ?? []) + (planDay?.activityIds ?? []))
+
+            let targetRestaurantCount = targetRestaurantStopCountPerDay(for: request)
+            let restaurantCountBefore = dayCandidates.filter { albumKind(for: $0) == .restaurant }.count
+            appendIDs(planDay?.restaurantIds ?? [], matching: .restaurant, limit: max(0, targetRestaurantCount - restaurantCountBefore))
+            while dayCandidates.filter({ albumKind(for: $0) == .restaurant }).count < targetRestaurantCount {
+                let excludedIDs = Set(dayCandidates.map(\.id))
+                guard let restaurant = takeFirst(kind: .restaurant) ?? takeReusable(kind: .restaurant, excluding: excludedIDs) else { return nil }
+                dayCandidates.append(restaurant)
+            }
+
+            if !didUseLodging {
+                let selectedLodgingIDs = (planDay?.hotelIds ?? []) + (planDay?.lodgingIds ?? [])
+                appendIDs(selectedLodgingIDs, matching: .lodging, limit: 1)
+                if !didUseLodging, dayIndex == 0 {
+                    guard let lodging = takeFirst(kind: .lodging) else { return nil }
+                    didUseLodging = true
+                    dayCandidates.append(lodging)
+                }
+            }
+
+            let targetNonMealCount = targetNonMealStopCountPerDay(for: request)
+            while dayCandidates.filter({ albumKind(for: $0) != .restaurant }).count < targetNonMealCount {
+                let excludedIDs = Set(dayCandidates.map(\.id))
+                guard let supplemental = takeFirstSupplementalNonMeal() ?? takeReusableSupplementalNonMeal(excluding: excludedIDs) else { return nil }
+                dayCandidates.append(supplemental)
+            }
+
+            let cappedCandidates = cappedRestaurants(in: dayCandidates)
+            guard !cappedCandidates.isEmpty else { return nil }
+            return AlbumDraft.Day(
+                city: request.destinations[min(dayIndex, max(0, request.destinations.count - 1))],
+                theme: present(planDay?.theme) ?? cappedCandidates.map(\.title).joined(separator: "、"),
+                stops: cappedCandidates.enumerated().map { stopIndex, candidate in
+                    AlbumDraft.Stop(
+                        name: candidate.title,
+                        kind: albumKind(for: candidate),
+                        timeHint: repairTimeHint(for: stopIndex),
+                        durationHint: "90m"
+                    )
+                }
+            )
+        }
+
+        guard days.count == requestedDayCount,
+              didUseLodging,
+              !needsIntercityTransport || didUseIntercityTransport else { return nil }
+        return TravelAlbumBuilder.build(
+            draft: AlbumDraft(
+                title: itemPlan.title,
+                subtitle: itemPlan.subtitle ?? "\(request.origin)出发・\(requestedDayCount)天",
+                destinations: request.destinations,
+                days: days
+            ),
+            request: request
+        )
+    }
+
+    private static func targetNonMealStopCountPerDay(for request: PlanningRequest) -> Int {
+        if request.styleTags.pacePercent >= 80 { return 3 }
+        if request.styleTags.pacePercent >= 50 { return 2 }
+        return 1
+    }
+
+    private static func targetRestaurantStopCountPerDay(for request: PlanningRequest) -> Int {
+        2
+    }
+
+    private static func intercityTransportCandidate(for request: PlanningRequest) -> TravelAlbumToolSourceCandidate? {
+        guard let origin = present(request.origin),
+              let destination = present(request.destinations.first),
+              origin != destination else { return nil }
+        return TravelAlbumToolSourceCandidate(
+            id: "intercity-\(origin)-\(destination)",
+            title: "\(origin) → \(destination)",
+            category: "transportation",
+            snippet: "跨市交通，来自创建表单。"
+        )
+    }
+
+    private static func cappedRestaurants(in candidates: [TravelAlbumToolSourceCandidate]) -> [TravelAlbumToolSourceCandidate] {
+        var restaurantCount = 0
+        return candidates.filter { candidate in
+            guard albumKind(for: candidate) == .restaurant else { return true }
+            restaurantCount += 1
+            return restaurantCount <= 2
+        }
+    }
+
+    private static func albumKind(for candidate: TravelAlbumToolSourceCandidate) -> StopKind {
+        let semanticText = "\(candidate.title) \(candidate.snippet)"
+        if semanticText.contains("住") || semanticText.contains("酒店") || semanticText.localizedCaseInsensitiveContains("hotel") || semanticText.localizedCaseInsensitiveContains("lodging") {
+            return .lodging
+        }
+        if isRestaurantText(semanticText) {
+            return .restaurant
+        }
+        if semanticText.contains("交通") || semanticText.contains("机场") || semanticText.contains("火车") || semanticText.localizedCaseInsensitiveContains("transport") {
+            return .transportation
+        }
+        if semanticText.contains("公园") || semanticText.contains("自然") {
+            return .nature
+        }
+        if semanticText.contains("景点")
+            || semanticText.contains("博物馆")
+            || semanticText.contains("步行街")
+            || semanticText.contains("夜游")
+            || semanticText.contains("街区")
+            || semanticText.contains("古迹") {
+            return .attraction
+        }
+
+        let text = candidate.category
+        if text.contains("住") || text.contains("酒店") || text.localizedCaseInsensitiveContains("hotel") || text.localizedCaseInsensitiveContains("lodging") {
+            return .lodging
+        }
+        if text.contains("餐") || text.contains("饭") || text.contains("早餐") || text.contains("晚餐") || text.contains("火锅") || text.contains("美食") || text.localizedCaseInsensitiveContains("restaurant") || text.localizedCaseInsensitiveContains("food") {
+            return .restaurant
+        }
+        if text.contains("交通") || text.contains("机场") || text.contains("火车") || text.localizedCaseInsensitiveContains("transport") {
+            return .transportation
+        }
+        if text.contains("公园") || text.contains("自然") {
+            return .nature
+        }
+        return .attraction
+    }
+
     private static func present(_ value: String?) -> String? {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed?.isEmpty == false ? trimmed : nil
+    }
+
+    private static func searchPlan(from text: String, request: PlanningRequest) -> SearchPlan? {
+        let decoder = JSONDecoder()
+        for candidate in searchTaskJSONCandidates(in: text) {
+            for payload in searchTaskJSONPayloads(from: candidate) {
+                guard let data = payload.data(using: .utf8) else { continue }
+                if let envelope = try? decoder.decode(SearchIntentEnvelope.self, from: data) {
+                    return SearchPlan(
+                        tasks: hostCompletedSearchTasks(from: envelope.searchIntents, request: request),
+                        usesHostCompletedIntents: true
+                    )
+                }
+            }
+        }
+        if let tasks = topLevelSearchTasks(from: text) {
+            return SearchPlan(
+                tasks: hostCompletedSearchTasks(fromLegacyTopLevelTasks: tasks, request: request),
+                usesHostCompletedIntents: true
+            )
+        }
+        guard let tasks = searchTasks(from: text) else { return nil }
+        return SearchPlan(tasks: tasks, usesHostCompletedIntents: false)
+    }
+
+    private static func hostCompletedSearchTasks(from intents: [SearchIntent], request: PlanningRequest) -> [SearchSkillRequest] {
+        let destination = present(request.destinations.first) ?? inferredDestination(from: request.freeText)
+        let minimumLimit = minimumSearchLimit(for: request)
+        var tasks = intents.compactMap { intent -> SearchSkillRequest? in
+            guard let query = present(intent.query) else { return nil }
+            let completedQuery = destination.map { query.contains($0) ? query : "\($0) \(query)" } ?? query
+            return SearchSkillRequest(
+                query: completedQuery,
+                destination: destination,
+                category: normalizedSearchCategory(intent.category, query: query),
+                limit: minimumLimit
+            )
+        }
+        tasks.append(contentsOf: requiredAlbumSupportSearchTasks(
+            for: request,
+            destination: destination,
+            existingCategories: Set(tasks.map(\.category)),
+            limit: minimumLimit
+        ))
+        return deduplicatedSearchTasks(tasks)
+    }
+
+    private static func hostCompletedSearchTasks(
+        fromLegacyTopLevelTasks tasks: [SearchSkillRequest],
+        request: PlanningRequest
+    ) -> [SearchSkillRequest] {
+        let formDestination = present(request.destinations.first) ?? inferredDestination(from: request.freeText)
+        let minimumLimit = minimumSearchLimit(for: request)
+        var completed = tasks.compactMap { task -> SearchSkillRequest? in
+            guard let query = present(task.query) else { return nil }
+            let destination = formDestination ?? present(task.destination) ?? inferredDestination(from: query)
+            let completedQuery = destination.map { query.contains($0) ? query : "\($0) \(query)" } ?? query
+            return SearchSkillRequest(
+                query: completedQuery,
+                destination: destination,
+                category: normalizedSearchCategory(task.category, query: query),
+                limit: minimumLimit
+            )
+        }
+        let destination = formDestination ?? tasks.lazy.compactMap { present($0.destination) }.first
+        completed.append(contentsOf: requiredAlbumSupportSearchTasks(
+            for: request,
+            destination: destination,
+            existingCategories: Set(completed.map(\.category)),
+            limit: minimumLimit
+        ))
+        return deduplicatedSearchTasks(completed)
+    }
+
+    private static func requiredAlbumSupportSearchTasks(
+        for request: PlanningRequest,
+        destination: String?,
+        existingCategories: Set<String>,
+        limit: Int
+    ) -> [SearchSkillRequest] {
+        guard let destination, !destination.isEmpty else { return [] }
+
+        let themes = request.styleTags.themes.isEmpty
+            ? request.freeText
+            : request.styleTags.themes.joined(separator: " ")
+        let themeText = present(themes) ?? request.styleTags.pace
+        var tasks: [SearchSkillRequest] = []
+
+        if !hasConcreteStopSearch(in: existingCategories) {
+            tasks.append(SearchSkillRequest(
+                query: "\(destination) \(themeText) \(request.tripDayCount)天 景点 活动 自然风光",
+                destination: destination,
+                category: "poi",
+                limit: limit
+            ))
+        }
+        if !hasLodgingSearch(in: existingCategories) {
+            tasks.append(SearchSkillRequest(
+                query: "\(destination) \(themeText) \(request.tripDayCount)天 住宿 酒店 交通便利",
+                destination: destination,
+                category: "lodging",
+                limit: limit
+            ))
+        }
+        if !hasRestaurantSearch(in: existingCategories) {
+            tasks.append(SearchSkillRequest(
+                query: "\(destination) \(themeText) \(request.tripDayCount)天 餐厅 早餐 晚餐",
+                destination: destination,
+                category: "restaurant",
+                limit: max(limit, minimumRestaurantCandidateCount(for: request))
+            ))
+        }
+        if requiresIntercityTransport(for: request), !hasTransportationSearch(in: existingCategories) {
+            tasks.append(SearchSkillRequest(
+                query: "\(request.origin) 到 \(destination) 跨市交通 机票 火车",
+                destination: destination,
+                category: "transportation",
+                limit: max(1, limit)
+            ))
+        }
+
+        return tasks
+    }
+
+    private static func hasConcreteStopSearch(in categories: Set<String>) -> Bool {
+        categories.contains { category in
+            ["poi", "scenic", "attraction", "activity", "venue", "natural"].contains(category)
+        }
+    }
+
+    private static func hasLodgingSearch(in categories: Set<String>) -> Bool {
+        categories.contains { category in
+            ["lodging", "hotel", "住宿"].contains(category)
+        }
+    }
+
+    private static func hasRestaurantSearch(in categories: Set<String>) -> Bool {
+        categories.contains { category in
+            ["restaurant", "food", "dining", "dining_plan", "food_restaurant", "餐厅"].contains(category)
+        }
+    }
+
+    private static func hasTransportationSearch(in categories: Set<String>) -> Bool {
+        categories.contains { category in
+            ["transportation", "transport", "flight", "train", "traffic", "交通"].contains(category)
+        }
+    }
+
+    private static func minimumRestaurantCandidateCount(for request: PlanningRequest) -> Int {
+        max(1, request.tripDayCount) * targetRestaurantStopCountPerDay(for: request)
+    }
+
+    private static func requiresIntercityTransport(for request: PlanningRequest) -> Bool {
+        guard let origin = present(request.origin),
+              let destination = present(request.destinations.first)
+        else { return false }
+        return origin != destination
+    }
+
+    private static func deduplicatedSearchTasks(_ tasks: [SearchSkillRequest]) -> [SearchSkillRequest] {
+        var seenKeys: Set<String> = []
+        return tasks.compactMap { task in
+            let query = task.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else { return nil }
+            let key = "\(task.category)|\(query)"
+            guard !seenKeys.contains(key) else { return nil }
+            seenKeys.insert(key)
+            return task
+        }
+    }
+
+    private static func normalizedSearchCategory(_ category: String?, query: String) -> String {
+        if let category = present(category) {
+            return category
+        }
+        if query.contains("住") || query.contains("酒店") || query.localizedCaseInsensitiveContains("hotel") {
+            return "lodging"
+        }
+        if isRestaurantText(query) {
+            return "restaurant"
+        }
+        if query.contains("交通") || query.contains("机票") || query.contains("火车") {
+            return "transportation"
+        }
+        return "poi"
+    }
+
+    private static func isRestaurantText(_ text: String) -> Bool {
+        let keywords = [
+            "餐", "饭", "早餐", "午餐", "晚餐", "夜宵", "宵夜", "轻食",
+            "小吃", "菜馆", "餐厅", "馆子", "茶餐", "素食", "料理",
+            "咖啡", "火锅", "美食", "面"
+        ]
+        return keywords.contains { text.contains($0) }
+            || text.localizedCaseInsensitiveContains("restaurant")
+            || text.localizedCaseInsensitiveContains("food")
+            || text.localizedCaseInsensitiveContains("dining")
+            || text.localizedCaseInsensitiveContains("cafe")
+    }
+
+    private static func inferredDestination(from text: String) -> String? {
+        let knownCities = ["杭州", "北京", "上海", "广州", "深圳", "成都", "苏州", "南京", "厦门", "西安", "重庆", "东京", "大阪", "京都"]
+        return knownCities.first { text.contains($0) }
     }
 
     private static func searchTasks(from text: String) -> [SearchSkillRequest]? {
@@ -1527,6 +2446,148 @@ public struct FastPlanningAgentLoop: Sendable {
             }
         }
         return nil
+    }
+
+    private static func topLevelSearchTasks(from text: String) -> [SearchSkillRequest]? {
+        let decoder = JSONDecoder()
+        for candidate in topLevelSearchTaskArrayCandidates(in: text) {
+            for payload in searchTaskJSONPayloads(from: candidate) {
+                guard let data = payload.data(using: .utf8),
+                      let tasks = try? decoder.decode([SearchSkillRequest].self, from: data)
+                else { continue }
+                return tasks
+            }
+        }
+        return nil
+    }
+
+    private static func topLevelSearchTaskArrayCandidates(in text: String) -> [String] {
+        var candidates: [String] = []
+
+        func appendTopLevelArray(from raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let first = trimmed.first, first == "[" else { return }
+            candidates.append(trimmed)
+            if let start = raw.firstIndex(where: { !$0.isWhitespace }),
+               raw[start] == "[",
+               let balanced = balancedJSONArrayCandidate(in: raw, startingAt: start) {
+                candidates.append(balanced)
+            }
+        }
+
+        if let fence = firstJSONFence(in: text) {
+            appendTopLevelArray(from: fence)
+        }
+        appendTopLevelArray(from: text)
+
+        let unescapedText = unescapeSearchTaskJSONQuotes(in: text)
+        if unescapedText != text {
+            appendTopLevelArray(from: unescapedText)
+        }
+
+        var seen: Set<String> = []
+        return candidates.filter { candidate in
+            guard candidate.contains("query"), !seen.contains(candidate) else { return false }
+            seen.insert(candidate)
+            return true
+        }
+    }
+
+    private static func itemPlan(from text: String) -> TravelItemPlan? {
+        let decoder = JSONDecoder()
+        for candidate in genericJSONCandidates(in: text) {
+            guard let data = candidate.data(using: .utf8),
+                  let plan = try? decoder.decode(TravelItemPlan.self, from: data),
+                  !plan.days.isEmpty
+            else { continue }
+            return plan
+        }
+        return nil
+    }
+
+    private static func synthesizedItemPlan(
+        for request: PlanningRequest,
+        searchResultSets: [SearchResultSet],
+        modelText: String
+    ) -> TravelItemPlan? {
+        guard !containsDecisionPrompt(modelText) else { return nil }
+        let dayCount = max(1, request.tripDayCount)
+        let candidates = albumToolSources(from: searchResultSets, minCount: targetAlbumStopCount(for: request))
+        guard !candidates.isEmpty else { return nil }
+
+        let lodgingIDs = candidates.filter { albumKind(for: $0) == .lodging }.map(\.id)
+        let transportationIDs = candidates.filter { albumKind(for: $0) == .transportation }.map(\.id)
+        let restaurantIDs = candidates.filter { albumKind(for: $0) == .restaurant }.map(\.id)
+        let nonMealIDs = candidates.filter { candidate in
+            let kind = albumKind(for: candidate)
+            return kind != .restaurant && kind != .lodging && kind != .transportation
+        }.map(\.id)
+
+        guard !restaurantIDs.isEmpty || !nonMealIDs.isEmpty || !lodgingIDs.isEmpty else { return nil }
+
+        var restaurantCursor = 0
+        var nonMealCursor = 0
+
+        func takeRestaurants(count: Int) -> [String] {
+            guard !restaurantIDs.isEmpty else { return [] }
+            var ids: [String] = []
+            for _ in 0..<count {
+                let next = restaurantIDs[restaurantCursor % restaurantIDs.count]
+                restaurantCursor += 1
+                if !ids.contains(next) || restaurantIDs.count < count {
+                    ids.append(next)
+                } else if let alternate = restaurantIDs.first(where: { !ids.contains($0) }) {
+                    ids.append(alternate)
+                } else {
+                    ids.append(next)
+                }
+            }
+            return ids
+        }
+
+        func takeNonMealID() -> [String] {
+            guard !nonMealIDs.isEmpty else { return [] }
+            let next = nonMealIDs[nonMealCursor % nonMealIDs.count]
+            nonMealCursor += 1
+            return [next]
+        }
+
+        let themes = request.styleTags.themes.filter { present($0) != nil }
+        let destination = present(request.destinations.first) ?? request.destinations.joined(separator: "、")
+        let title = "\(destination) \(dayCount) 日\(themes.first ?? request.styleTags.pace)之旅"
+        let days = (0..<dayCount).map { dayIndex in
+            TravelItemPlanDay(
+                theme: themes.isEmpty ? "Day \(dayIndex + 1)" : themes[dayIndex % themes.count],
+                hotelIds: dayIndex == 0 ? Array(lodgingIDs.prefix(1)) : [],
+                restaurantIds: takeRestaurants(count: targetRestaurantStopCountPerDay(for: request)),
+                attractionIds: takeNonMealID(),
+                transportationIds: dayIndex == 0 ? Array(transportationIDs.prefix(1)) : []
+            )
+        }
+
+        return TravelItemPlan(
+            title: title,
+            subtitle: "\(request.origin)出发・\(dayCount)天",
+            days: days
+        )
+    }
+
+    private static func genericJSONCandidates(in text: String) -> [String] {
+        var candidates: [String] = []
+        if let fence = firstJSONFence(in: text) {
+            candidates.append(fence)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            candidates.append(trimmed)
+        }
+        candidates.append(contentsOf: balancedJSONObjectCandidates(in: text))
+        var seen: Set<String> = []
+        return candidates.filter { candidate in
+            guard !seen.contains(candidate) else { return false }
+            seen.insert(candidate)
+            return true
+        }
     }
 
     private static func firstJSONFence(in text: String) -> String? {

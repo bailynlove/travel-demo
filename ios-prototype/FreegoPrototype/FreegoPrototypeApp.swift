@@ -6159,10 +6159,13 @@ struct ConversationBubble: View {
                                 .foregroundStyle(DS.brandDeep)
                         }
                     }
-                    if !message.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if !message.ordinaryPlanningStepTrace.isEmpty {
+                        AssistantPlanningStepTrace(entries: message.ordinaryPlanningStepTrace)
+                    }
+                    if let thinkingText = message.ordinaryThinkingText(developerModeEnabled: developerMode) {
                         AssistantThinkingDisclosure(
-                            text: message.thinkingText,
-                            title: message.thinkingDisclosureTitle,
+                            text: thinkingText,
+                            title: message.ordinaryPlanningStepTrace.isEmpty ? message.thinkingDisclosureTitle : "开发者诊断",
                             isCollapsed: message.isThinkingCollapsed,
                             action: onToggleThinking
                         )
@@ -6367,6 +6370,58 @@ struct ConversationSessionSidebarRow: View {
                 .fill(DS.hairline)
                 .frame(height: 1)
                 .padding(.leading, 57)
+        }
+    }
+}
+
+struct AssistantPlanningStepTrace: View {
+    let entries: [ConversationSession.PlanningStepTraceEntry]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(entries.allSatisfy { $0.state == .completed } ? "已完成回答" : "正在处理")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.ink2)
+
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: iconName(for: entry.state))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(color(for: entry.state))
+                            .frame(width: 16, height: 16)
+                            .padding(.top, 2)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(entry.title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(DS.ink)
+                            Text(entry.detail)
+                                .font(.system(size: 13))
+                                .foregroundStyle(DS.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(.leading, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func iconName(for state: ConversationSession.PlanningStepTraceState) -> String {
+        switch state {
+        case .completed: "checkmark"
+        case .inProgress: "circle.dotted"
+        case .failed: "xmark"
+        }
+    }
+
+    private func color(for state: ConversationSession.PlanningStepTraceState) -> Color {
+        switch state {
+        case .completed: DS.brand
+        case .inProgress: DS.brandDeep
+        case .failed: .red
         }
     }
 }

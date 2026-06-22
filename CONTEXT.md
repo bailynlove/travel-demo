@@ -15,6 +15,7 @@
 ## 攻略域 (Guide)
 
 - **GuideCard（攻略卡）** — 关于某个 **Place** 的攻略内容：贴士、最佳时间、必体验、来源链接、可信度评分、是否已核实。是「攻略搜集 skill」的产物，挂在 Place 上（不挂 Stop，以便跨 Trip 复用）。
+- **Guide Result（攻略结果）** — 搜索返回的路线建议、攻略策略或背景信息。它可用于 Item Plan 选择和 Final Prose 说明，但默认不能直接成为 Stop；若其中包含明确地点，应先拆解或补搜为可落地项目。
 - **采纳攻略资料** — 规划 Agent Loop 中被最终专辑采用的搜索资料；会沉淀为 Place / GuideCard 供后续 Trip 复用。未被采用的搜索候选不进入长期数据层。
 - **完整专辑提交** — 结构化专辑生成 Skill 输出的专辑草稿经 Swift 构建为 TravelPlanAlbum 并通过校验后，Trip 与采纳攻略资料一起进入正式数据层；终止或失败不会保存半成品。
 
@@ -29,6 +30,7 @@
 - **WatchItem（盯盘对象）** — 一个可定价或可预约的预订标的（机票 / 住宿 / 门票 / 租车 / 火车…），带目标价、当前价、预约/开售信息、下单或预约 deep link、置信度；关联 Trip，可选关联 Stop。
   - 关键：跨 Trip 的标的（如往返机票、整段住宿）**不属于任何单一 Stop**，所以 WatchItem 是一等实体，不是 Stop 的字段。
   - 避免用 WatchItem 指整段旅行。去杭州的机票、杭州酒店、西湖门票分别是 WatchItem；「杭州旅行的盯盘集合」是 WatchPlan。
+- **跨城交通候选（Intercity Transport Candidate）** — 起点与目的地不同时形成的可订交通候选，如机票、火车、长途车或租车；它应进入盯盘候选或交通段候选，但不要求每天作为 Stop 出现。城市内地铁、步行、打车等移动建议通常属于说明或 note，不强制成为 Stop。
 - **MonitorJob（监控任务）** — 云端为单个 WatchItem 创建的定时采集任务，归属某个 WatchPlan。MonitorJob 持有实际调度频率、平台来源、日期窗口、退避状态与通知策略；一个 WatchPlan 可包含多个 MonitorJob。默认到 WatchItem 的出行/入住/游玩日期结束自动停止；用户手动暂停/结束或标记已下单也会停止对应任务。
 - **ManualPriceRefresh（手动价格刷新）** — 用户在盯盘界面主动触发的一次当前最低价拉取，用于获得即时价格。它不同于 MonitorJob 的周期增量；详情页默认刷新当前 WatchItem，总览页可触发整个 WatchPlan 的逐项刷新；触发后刷新入口进入冷却倒计时，例如 60 秒内不可重复触发，以保护平台额度。
 - **ReservationWindow（预约窗口）** — 门票或预约项目的可预约/开售时间范围，包含何时开放预约、可预约日期、售卖渠道与 deep link。不要把某景点的固定提前天数硬编码为领域规则；它应来自 Provider 或官方渠道。
@@ -62,9 +64,19 @@
 - **定时盯盘 skill** — 两段式：端侧模型先把 WatchPlan 拆解为可执行的监控参数；云端按参数周期性采集 PricePoint，并判断 PriceEvent 是否需要通知；端侧模型在 App 打开或手动更新时读取价格序列产出 Prediction。对应 PRD §2 / §5。
 - **ToolManifest（工具清单）** — 本地模型可调用工具的机器可读契约，定义工具名、参数、枚举、必填项与返回结构。可用 tools 介绍应由 ToolManifest 对应生成或维护，给本地模型与人类阅读。
 - **快速模式** — 默认的规划 Agent 模式；会使用 Qwen 思考能力，把生成规划页面的信息整理成任务，经过搜索、攻略正文、结构化专辑生成等有界步骤产出 Trip。名称保留“快速”是产品入口语言，不表示非思考。
+- **快速模式失败态（Fast Planning Failure）** — 快速模式未能满足协议、搜索或最低专辑结构时的终态；只保留对话失败状态与开发者诊断，不保存部分 Trip、部分专辑或草稿专辑。若未来需要草稿，应定义独立的 Draft Trip 生命周期。
 - **深度搜索模式** — 暂时隐藏的增强规划模式；用于后续更长链路、更高等待容忍度的攻略搜集和对比优化。_Avoid_: 深度研究模式。
-- **规划 Agent Loop** — 快速模式里的有界规划流程，由 Swift 拥有控制流，按固定步骤调用模型、搜索 skill 和结构化专辑生成 skill。自由探索式 agent loop 留给深度搜索模式。
+- **规划 Agent Loop** — 快速模式里的有界规划流程，由 Swift 拥有控制流，按固定步骤调用模型、搜索 skill 和专辑构建工具。自由探索式 agent loop 留给深度搜索模式。
+- **快速规划阶段（Fast Planning Stage）** — 快速模式的固定阶段语言：`search_intent` 识别搜索意图，`search_execution` 补全/补搜/重试并执行搜索，`item_plan` 从候选中选择项目计划，`album_build` 由宿主构建并保存专辑，`final_prose` 解释已保存专辑。执行顺序中 `album_build` 先于 `final_prose`，因为已保存专辑是最终说明的事实来源；展示顺序可先显示最终说明，再显示专辑卡片。日志、测试、开发者诊断与 UI 状态应使用同一组阶段名。_Avoid_: guideSummary、albumGeneration 等旧阶段名。
+- **步骤化过程展示（Step Trace Display）** — 旅人助手在生成中或生成后展示的阶段化过程视图，类似“已识别需求 / 任务规划 / 已执行任务”的折叠步骤。普通展示流式显示宿主事件与阶段摘要，如识别完成、正在检索、重试、已找到候选、正在确定项目和已生成专辑；成功结果区先显示最终说明，再显示专辑卡片，步骤化过程默认折叠。失败结果区显示产品化失败文案、可重试入口和停在失败阶段的步骤化过程。不原样展示模型 token、思考过程、JSON 或 tool 参数；开发者模式可展开原始 Search Task、provider 诊断、重试记录与模型协议输出。
 - **搜索 Skill Proxy** — 薄后端上的纯数据工具适配层，负责执行 FlyAI 等搜索 skill 并返回结构化搜索结果；不运行 LLM，不负责攻略理解或规划推理。
-- **搜索项（Search Task）** — 规划 Agent Loop 第一阶段端侧模型输出的结构化搜索任务载荷（含 query、destination、category、limit 等），交给搜索 Skill Proxy 执行。模型只产出搜索项，不直接调用网络、API key、endpoint 或 flypig CLI。`poi` 类搜索用于地点/餐厅/景点/日落点，`guide` 类搜索用于行程/路线/主题/攻略策略。
-- **结构化专辑生成 Skill** — 端侧内置的 Prompt Skill，读取 PlanningRequest、攻略正文和采纳攻略资料，要求 Qwen 输出 compact AlbumDraft；Swift 再构建完整 TravelPlanAlbum。草稿 / 专辑 JSON 不作为聊天正文展示，只用于生成专辑卡片和 Trip 数据。
-- **攻略正文摘要** — 规划 Agent Loop 中第二次模型调用生成的用户可读攻略内容，展示在旅人助手气泡中；它不同于内部的 AlbumDraft / TravelPlanAlbum 结构化数据。
+- **搜索意图（Search Intent）** — 规划 Agent Loop 第一阶段端侧模型输出的轻量检索意图，只包含搜索词与可选类别。Swift 从 PlanningRequest 补齐目的地、天数、limit 与必要类别后形成可执行搜索项。_Avoid_: 让模型直接生成完整 Search Task。
+- **搜索项（Search Task）** — 由宿主补全后的可执行搜索请求，含 query、destination、category、limit 等，交给搜索 Skill Proxy 执行。模型不直接调用网络、API key、endpoint 或 flypig CLI。`poi` 类搜索用于地点/餐厅/景点/日落点，`guide` 类搜索用于行程/路线/主题/攻略策略。
+- **最低专辑结构（Minimum Album Shape）** — 快速模式生成专辑前必须满足的候选池下限：至少一个住宿候选、每天一到两个餐厅候选，以及每天至少一个非餐饮行程项目。节奏强度只影响非餐饮项目密度：休闲每天至少一个，中等每天至少两个，特种兵每天至少三个；不降低住宿和餐厅底线。若初次搜索不足，宿主应有界补搜；达到补搜上限仍不足时才失败。
+- **可执行性约束（Feasibility Constraint）** — 快速模式对安全、开放时间、季节、预约、交通可达性等执行风险的约束。宿主可补充 safety / opening-hours 类搜索；Item Plan 不应选择明显不可执行或高风险项目，Final Prose 只能解释替代安排。若核心主题全部不可执行，快速模式失败并提示换主题。
+- **主题相近降级（Theme-adjacent Fallback）** — 当强相关搜索结果不足以满足最低专辑结构时，快速模式可选择同目的地、同风格、可解释的通用项目作为替代。它用于补足结构而不乱填项目；若主题相近降级和有界补搜仍不足，快速模式失败。
+- **项目计划（Item Plan）** — 规划 Agent Loop 在搜索结果之后形成的结构化候选选择，按天列出酒店、餐厅、景点、交通等候选项目。项目计划必须优先引用搜索结果的稳定 ID；短名称只作为搜索结果不足时的降级候选，需由宿主二次匹配或补搜后才能进入专辑。它不是完整行程文案，也不是专辑草稿。
+- **决策式输出（Decision Prompt Output）** — 快速模式中模型输出的“请确认 / 是否使用 / Plan A / Tool Call 说明”等让用户决策的文本。它是协议违约，不是可展示的中间态；快速模式应失败并隐藏该正文，深度搜索或编辑流程才可以承载多轮确认。
+- **专辑构建工具（Album Build Tool）** — 宿主执行的结构化工具，读取 PlanningRequest、搜索结果和项目计划，构建并保存 TravelPlanAlbum 与 Trip。模型可提供 title、subtitle、dayThemes 等表达性字段，但宿主以 PlanningRequest 和最低专辑结构为准修复或覆盖不合格值；selectedResultIds 必须严格来自搜索结果。模型不手写完整 AlbumDraft / TravelPlanAlbum。
+- **最终说明（Final Prose）** — 专辑成功构建后，模型基于已保存专辑和项目计划生成的简洁用户可读说明；它不承担结构化数据生成职责，也不得新增专辑中不存在的具体酒店、餐厅、景点或交通项目。可包含通用提醒，但不能形成第二套规划。
+- **开发者诊断输出（Developer Diagnostics）** — 开发者模式中可展示的内部失败细节，如失败的 Search Task、category、query、provider stderr 或 retry 过程。普通用户文案只表达产品化失败原因与重试建议，不直接展示后端命令或 provider 原始错误。

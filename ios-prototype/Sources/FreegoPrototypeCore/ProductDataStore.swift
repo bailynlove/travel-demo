@@ -524,6 +524,10 @@ public final class SDConversationMessage {
     public var isThinkingCollapsed: Bool
     public var firstTokenLatencyMilliseconds: Int?
     public var albumJSON: Data?
+    public var generationError: String?
+    public var statusText: String?
+    public var planningStagesJSON: Data?
+    public var failedPlanningStage: String?
 
     public init(
         id: Int,
@@ -532,7 +536,11 @@ public final class SDConversationMessage {
         thinkingText: String,
         isThinkingCollapsed: Bool,
         firstTokenLatencyMilliseconds: Int? = nil,
-        albumJSON: Data? = nil
+        albumJSON: Data? = nil,
+        generationError: String? = nil,
+        statusText: String? = nil,
+        planningStagesJSON: Data? = nil,
+        failedPlanningStage: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -541,6 +549,10 @@ public final class SDConversationMessage {
         self.isThinkingCollapsed = isThinkingCollapsed
         self.firstTokenLatencyMilliseconds = firstTokenLatencyMilliseconds
         self.albumJSON = albumJSON
+        self.generationError = generationError
+        self.statusText = statusText
+        self.planningStagesJSON = planningStagesJSON
+        self.failedPlanningStage = failedPlanningStage
     }
 }
 
@@ -862,7 +874,11 @@ public final class SwiftDataTripRepository {
                     thinkingText: msg.thinkingText,
                     isThinkingCollapsed: msg.isThinkingCollapsed,
                     firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
-                    albumJSON: msg.album.flatMap { try? encoder.encode($0) }
+                    albumJSON: msg.album.flatMap { try? encoder.encode($0) },
+                    generationError: msg.generationError,
+                    statusText: msg.statusText,
+                    planningStagesJSON: try? encoder.encode(msg.planningStages.map(\.rawValue)),
+                    failedPlanningStage: msg.failedPlanningStage?.rawValue
                 )
             }
             let row = SDConversationSession(
@@ -881,6 +897,8 @@ public final class SwiftDataTripRepository {
         return rows.map { row in
             let messages = row.messages.sorted { $0.id < $1.id }.map { msg -> ConversationSession.Message in
                 let album: TravelPlanAlbum? = msg.albumJSON.flatMap { try? decoder.decode(TravelPlanAlbum.self, from: $0) }
+                let planningStages = (msg.planningStagesJSON.flatMap { try? decoder.decode([String].self, from: $0) } ?? [])
+                    .compactMap(PlanningAgentLoopStage.init(rawValue:))
                 return ConversationSession.Message(
                     id: msg.id,
                     role: msg.role == "user" ? .user : .assistant,
@@ -888,7 +906,11 @@ public final class SwiftDataTripRepository {
                     thinkingText: msg.thinkingText,
                     isThinkingCollapsed: msg.isThinkingCollapsed,
                     firstTokenLatencyMilliseconds: msg.firstTokenLatencyMilliseconds,
-                    album: album
+                    album: album,
+                    generationError: msg.generationError,
+                    statusText: msg.statusText,
+                    planningStages: planningStages,
+                    failedPlanningStage: msg.failedPlanningStage.flatMap(PlanningAgentLoopStage.init(rawValue:))
                 )
             }
             let session = ConversationSession(

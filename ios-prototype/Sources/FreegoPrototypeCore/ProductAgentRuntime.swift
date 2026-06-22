@@ -228,7 +228,8 @@ public enum MNNNativeToolChatTemplate {
                     "properties": [
                         "title": [
                             "type": "string",
-                            "description": "Album title."
+                            "description": "Required album title.",
+                            "minLength": 1
                         ],
                         "subtitle": [
                             "type": "string",
@@ -236,16 +237,19 @@ public enum MNNNativeToolChatTemplate {
                         ],
                         "dayThemes": [
                             "type": "array",
-                            "description": "One short theme per travel day.",
-                            "items": ["type": "string"]
+                            "description": "Required: one short theme per requested travel day. Do not include stops or prose.",
+                            "items": ["type": "string", "minLength": 1],
+                            "minItems": 1
                         ],
                         "selectedResultIds": [
                             "type": "array",
-                            "description": "IDs from the provided candidate search material, ordered by itinerary flow.",
-                            "items": ["type": "string"]
+                            "description": "Required: IDs from the provided candidate search material, ordered by itinerary flow. Use candidate IDs only.",
+                            "items": ["type": "string", "minLength": 1],
+                            "minItems": 1
                         ]
                     ],
-                    "required": ["title", "selectedResultIds"]
+                    "required": ["title", "dayThemes", "selectedResultIds"],
+                    "additionalProperties": false
                 ]
             ]
         ]
@@ -901,7 +905,44 @@ public struct TravelAlbumToolSourceCandidate: Equatable, Sendable {
     }
 }
 
+extension TravelAlbumToolSourceCandidate {
+    var isUsableAlbumStopSource: Bool {
+        Self.isUsableAlbumStopTitle(title)
+    }
+
+    private static func isUsableAlbumStopTitle(_ value: String) -> Bool {
+        let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+
+        let collapsed = title.replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+        let proseMarkers = [
+            "以下是", "为您推荐", "给您推荐", "推荐的", "推荐您", "建议您",
+            "均基于", "整理如下", "这里有", "可以考虑", "如果您", "若您",
+            "好去处", "相关结果", "搜索结果"
+        ]
+        if proseMarkers.contains(where: { collapsed.contains($0) }) {
+            return false
+        }
+        if collapsed.contains("寻找包含")
+            || collapsed.hasPrefix("寻找")
+            || (collapsed.hasPrefix("在") && collapsed.contains("寻找")) {
+            return false
+        }
+
+        let sentencePunctuation = ["，", "。", "；", "：", ",", ";", ":"]
+        if title.count > 24, sentencePunctuation.contains(where: { title.contains($0) }) {
+            return false
+        }
+        if title.count > 32 {
+            return false
+        }
+        return true
+    }
+}
+
 public enum TravelAlbumBuilder {
+    private static let maxStopsPerDay = 6
+
     public static func album(from response: String, request: PlanningRequest) -> TravelPlanAlbum? {
         for payload in jsonPayloads(in: response) {
             guard let data = payload.data(using: .utf8) else { continue }
@@ -935,7 +976,7 @@ public enum TravelAlbumBuilder {
                 return nil
             }
 
-            let stops = day.stops.prefix(4).enumerated().compactMap { stopOffset, stop -> TripNowStop? in
+            let stops = day.stops.prefix(maxStopsPerDay).enumerated().compactMap { stopOffset, stop -> TripNowStop? in
                 guard let name = present(stop.name) else { return nil }
                 let time = validClockTime(present(stop.timeHint)) ?? defaultTime(for: stopOffset)
                 let duration = present(stop.durationHint) ?? "60m"
@@ -1172,6 +1213,15 @@ public enum TravelAlbumToolDispatcher {
                     return album
                 }
             }
+            // #161 — when the model emits a malformed tool-call JSON (full-width
+            // quotes, single quotes, truncated selectedResultIds), the strict
+            // parsers above all reject it. Before giving up, try to salvage the
+            // build-travel-album intent (title/subtitle/dayThemes/selectedResultIds)
+            // from the loose text so the album still builds from bounded search
+            // material instead of failing with "缺少必要内容".
+            if let album = albumFromLenientToolCallText(text, request: request, sourceCandidates: sourceCandidates) {
+                return album
+            }
         }
         return nil
     }
@@ -1311,6 +1361,121 @@ public enum TravelAlbumToolDispatcher {
         return nil
     }
 
+    /// #161 — last-resort salvage of a build-travel-album intent from malformed
+    /// model output. The model sometimes emits full-width/smart quotes (`”` `"`
+    /// `‘` `'`) mixed with ASCII quotes, single-quoted strings, missing commas,
+    /// and a truncated `selectedResultIds` array (bare numbers, no closing `]`).
+    /// Strict JSON parsing rejects all of that. This normalizes the quote noise
+    /// to ASCII and pulls the intent fields out with regexes, then delegates to
+    /// the normal intent builder so the album is still constructed from bounded
+    /// search candidates rather than failing.
+    private static func albumFromLenientToolCallText(
+        _ text: String,
+        request: PlanningRequest,
+        sourceCandidates: [TravelAlbumToolSourceCandidate]
+    ) -> TravelPlanAlbum? {
+        guard !sourceCandidates.isEmpty else { return nil }
+        let normalized = normalizeToolCallQuotes(text)
+
+        guard let title = present(lenientStringField(in: normalized, key: "title")) else { return nil }
+
+        let subtitle = present(lenientStringField(in: normalized, key: "subtitle"))
+        let dayThemes = lenientStringArrayField(in: normalized, key: "dayThemes")
+        let validIDs = Set(sourceCandidates.map(\.id))
+        let selectedResultIDs = lenientStringArrayField(in: normalized, key: "selectedResultIds")
+            .filter { validIDs.contains($0) }
+
+        guard !selectedResultIDs.isEmpty else { return nil }
+
+        return albumFromIntent(
+            title: title,
+            subtitle: subtitle,
+            dayThemes: dayThemes,
+            selectedResultIDs: selectedResultIDs,
+            request: request,
+            sourceCandidates: sourceCandidates
+        )
+    }
+
+    /// Replaces full-width, smart, and single quotes used as JSON delimiters
+    /// with ASCII double quotes so one quote convention can be assumed when
+    /// salvaging intent fields from malformed tool-call output.
+    private static func normalizeToolCallQuotes(_ text: String) -> String {
+        text.replacingOccurrences(of: "”", with: "\"")
+            .replacingOccurrences(of: "“", with: "\"")
+            .replacingOccurrences(of: "‘", with: "\"")
+            .replacingOccurrences(of: "’", with: "\"")
+            .replacingOccurrences(of: "'", with: "\"")
+    }
+
+    /// Pulls a `"key":"value"` string field out of loose, normalized text:
+    /// match `key`, then a colon, then the first double-quoted string that
+    /// follows. Returns that string's contents. Robust to stray prose before
+    /// the key and to a missing opening quote on the key itself.
+    private static func lenientStringField(in text: String, key: String) -> String? {
+        guard let segment = segmentAfterKey(in: text, key: key) else { return nil }
+        // First quoted string in the segment is the value.
+        let pattern = ##"\"([^\"]+)\""##
+        if let value = firstRegexMatch(in: segment, pattern: pattern) {
+            return value
+        }
+        // Hermes-style `<parameter=title>杭州慢游两日` has a bare (unquoted)
+        // value: take the trimmed segment up to the first newline.
+        let bare = segment
+            .components(separatedBy: "\n").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return present(bare)
+    }
+
+    /// Pulls all double-quoted string elements from the segment after `key`'s
+    /// colon, tolerating a truncated array (no closing `]`), bare elements, and
+    /// full-width commas.
+    private static func lenientStringArrayField(in text: String, key: String) -> [String] {
+        guard let segment = segmentAfterKey(in: text, key: key) else { return [] }
+        let pattern = ##"\"([^\"]+)\""##
+        return allRegexMatches(in: segment, pattern: pattern).filter { present($0) != nil }
+    }
+
+    /// Returns the substring after the first occurrence of `key`, up to the next
+    /// sibling field, or end of text. Tolerates both JSON-style (`"key":`) and
+    /// Hermes-style (`<parameter=key>`) delimiters, so a truncated Hermes tool
+    /// call (no closing tags) can still be salvaged field by field.
+    private static func segmentAfterKey(in text: String, key: String) -> String? {
+        // The key may be JSON-style (`"title":`, `title:`) or Hermes-style
+        // (`<parameter=title>`).
+        let startPattern = #"(?:<parameter=\#(key)>|"?\#(key)"?\s*[:：])"#
+        guard let range = text.range(of: startPattern, options: .regularExpression) else { return nil }
+        var rest = String(text[range.upperBound...])
+        if rest.hasPrefix("[") { rest = String(rest.dropFirst()) }
+        // Cut at the next sibling field declaration: a Hermes `<parameter=` /
+        // closing tag, or a `word":` / `word:` at a line start.
+        if let nextField = rest.range(of: #"(?:<parameter=|</parameter>|</?function|</?tool_call>|\n\s*"?[A-Za-z][A-Za-z0-9_]*"?\s*[:：])"#, options: .regularExpression) {
+            rest = String(rest[..<nextField.lowerBound])
+        }
+        return rest
+    }
+
+    private static func firstRegexMatch(in text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else { return nil }
+        let group = match.range(at: 1)
+        guard group.location != NSNotFound else { return nil }
+        return ns.substring(with: group)
+    }
+
+    private static func allRegexMatches(in text: String, pattern: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match -> String? in
+            guard match.numberOfRanges > 1 else { return nil }
+            let group = match.range(at: 1)
+            guard group.location != NSNotFound else { return nil }
+            return ns.substring(with: group)
+        }
+    }
+
     private static func albumFromIntent(
         title: String,
         subtitle: String?,
@@ -1319,16 +1484,27 @@ public enum TravelAlbumToolDispatcher {
         request: PlanningRequest,
         sourceCandidates: [TravelAlbumToolSourceCandidate]
     ) -> TravelPlanAlbum? {
-        let byID = Dictionary(uniqueKeysWithValues: sourceCandidates.map { ($0.id, $0) })
+        let usableSourceCandidates = sourceCandidates.filter(\.isUsableAlbumStopSource)
+        let byID = Dictionary(uniqueKeysWithValues: usableSourceCandidates.map { ($0.id, $0) })
         var seen: Set<String> = []
-        let selected = selectedResultIDs.compactMap { id -> TravelAlbumToolSourceCandidate? in
+        var selected = selectedResultIDs.compactMap { id -> TravelAlbumToolSourceCandidate? in
             guard let candidate = byID[id], !seen.contains(candidate.id) else { return nil }
             seen.insert(candidate.id)
             return candidate
         }
 
-        let dayCount = max(1, request.tripDayCount)
-        guard selected.count >= dayCount else { return nil }
+        guard !selected.isEmpty else { return nil }
+        let requestedDayCount = max(1, request.tripDayCount)
+        let targetStopCount = targetAlbumStopCount(for: request)
+        for candidate in usableSourceCandidates where selected.count < targetStopCount && !seen.contains(candidate.id) {
+            selected.append(candidate)
+            seen.insert(candidate.id)
+        }
+        // A truncated tool call can still leave fewer total usable candidates
+        // than the requested trip length. Do not invent places, but when real
+        // candidates exist in the same bounded source set, use them to preserve
+        // the user's requested number of days.
+        let dayCount = min(requestedDayCount, selected.count)
 
         let chunkSize = max(1, Int(ceil(Double(selected.count) / Double(dayCount))))
         let days = (0..<dayCount).compactMap { dayIndex -> AlbumDraft.Day? in
@@ -1385,7 +1561,7 @@ public enum TravelAlbumToolDispatcher {
         if text.contains("住") || text.contains("酒店") || text.localizedCaseInsensitiveContains("hotel") {
             return .lodging
         }
-        if text.contains("餐") || text.contains("饭") || text.contains("火锅") || text.contains("美食") || text.localizedCaseInsensitiveContains("food") {
+        if isRestaurantText(text) {
             return .restaurant
         }
         if text.contains("交通") || text.contains("机场") || text.contains("火车") {
@@ -1397,8 +1573,33 @@ public enum TravelAlbumToolDispatcher {
         return .attraction
     }
 
+    private static func isRestaurantText(_ text: String) -> Bool {
+        let keywords = [
+            "餐", "饭", "早餐", "午餐", "晚餐", "夜宵", "宵夜", "轻食",
+            "小吃", "菜馆", "餐厅", "馆子", "茶餐", "素食", "料理",
+            "咖啡", "火锅", "美食", "面"
+        ]
+        return keywords.contains { text.contains($0) }
+            || text.localizedCaseInsensitiveContains("restaurant")
+            || text.localizedCaseInsensitiveContains("food")
+            || text.localizedCaseInsensitiveContains("dining")
+            || text.localizedCaseInsensitiveContains("cafe")
+    }
+
     private static func timeHint(for stopIndex: Int) -> String {
         ["09:00", "14:00", "18:00", "20:00"][min(stopIndex, 3)]
+    }
+
+    private static func targetAlbumStopCount(for request: PlanningRequest) -> Int {
+        let dayCount = max(1, request.tripDayCount)
+        let stopsPerDay = if request.styleTags.pacePercent >= 80 {
+            3
+        } else if request.styleTags.pacePercent >= 50 {
+            2
+        } else {
+            1
+        }
+        return dayCount * stopsPerDay
     }
 
     private static func present(_ value: String?) -> String? {
@@ -1739,6 +1940,41 @@ public enum AssistantMarkdownRenderer {
 public final class ConversationSession {
     public enum Role: Equatable, Sendable { case user, assistant }
 
+    public struct PlanningStageDiagnostic: Equatable, Sendable {
+        public let stage: PlanningAgentLoopStage
+        public let text: String
+
+        public init(stage: PlanningAgentLoopStage, text: String) {
+            self.stage = stage.canonicalStage
+            self.text = text
+        }
+    }
+
+    public enum PlanningStepTraceState: String, Equatable, Sendable {
+        case inProgress
+        case completed
+        case failed
+    }
+
+    public struct PlanningStepTraceEntry: Equatable, Sendable {
+        public let stage: PlanningAgentLoopStage
+        public let title: String
+        public let detail: String
+        public let state: PlanningStepTraceState
+
+        public init(
+            stage: PlanningAgentLoopStage,
+            title: String,
+            detail: String,
+            state: PlanningStepTraceState
+        ) {
+            self.stage = stage.canonicalStage
+            self.title = title
+            self.detail = detail
+            self.state = state
+        }
+    }
+
     public struct Message: Identifiable, Equatable, Sendable {
         public let id: Int
         public let role: Role
@@ -1756,6 +1992,17 @@ public final class ConversationSession {
         /// ADR-0006 — the stage status line for fast planning (正在规划搜索项 →
         /// 正在搜索 → 规划中 → 生成专辑中). Nil outside an active/finished plan.
         public var statusText: String?
+        /// #170 — canonical fast-planning stages reached by this assistant turn,
+        /// in execution order. Ordinary chat text stays productized; developer
+        /// diagnostics and future step-trace UI can read this structured field.
+        public var planningStages: [PlanningAgentLoopStage]
+        /// #170 — canonical fast-planning stage where this turn stopped, when it
+        /// fails. Nil for successful/non-planning messages.
+        public var failedPlanningStage: PlanningAgentLoopStage?
+        /// #170 — raw model/search/provider details grouped by canonical stage
+        /// for developer diagnostics. Ordinary assistant text must not depend on
+        /// or expose these values.
+        public var planningDiagnostics: [PlanningStageDiagnostic]
         /// #136 — the folded-thinking disclosure title. Unified to「思考过程」
         /// across fast-planning stages and deep mode.
         public var thinkingDisclosureTitle: String
@@ -1765,6 +2012,48 @@ public final class ConversationSession {
         /// non-clickable, fading-in placeholder album card in the UI.
         public var isAlbumGenerating: Bool {
             statusText == "生成专辑中" && album == nil && generationError == nil
+        }
+
+        /// #173 — productized host-event trace for ordinary quick-planning UI.
+        /// Raw model output, JSON, tool calls, provider commands, stderr, and
+        /// retry internals stay in `planningDiagnostics` for developer mode.
+        public var planningStepTrace: [PlanningStepTraceEntry] {
+            planningStages.map { stage in
+                let state = planningStepTraceState(for: stage)
+                return PlanningStepTraceEntry(
+                    stage: stage,
+                    title: Self.planningStepTraceTitle(for: stage, state: state),
+                    detail: Self.planningStepTraceDetail(for: stage, state: state),
+                    state: state
+                )
+            }
+        }
+
+        /// Successful quick-planning results should lead with Final Prose and the
+        /// album card; the trace is available but visually secondary/folded.
+        public var isPlanningStepTraceSecondary: Bool {
+            !planningStepTrace.isEmpty && generationError == nil
+        }
+
+        public var ordinaryPlanningStepTrace: [PlanningStepTraceEntry] {
+            planningStepTrace
+        }
+
+        public func ordinaryThinkingText(developerModeEnabled: Bool) -> String? {
+            let trimmed = thinkingText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            if !planningStepTrace.isEmpty && !developerModeEnabled {
+                return nil
+            }
+            return thinkingText
+        }
+
+        public var retryAffordanceText: String? {
+            generationError == nil ? nil : "重新生成"
+        }
+
+        public func developerPlanningDiagnostics(developerModeEnabled: Bool) -> [PlanningStageDiagnostic] {
+            developerModeEnabled ? planningDiagnostics : []
         }
 
         public init(
@@ -1778,6 +2067,9 @@ public final class ConversationSession {
             generationError: String? = nil,
             metrics: LLMResponseMetrics? = nil,
             statusText: String? = nil,
+            planningStages: [PlanningAgentLoopStage] = [],
+            failedPlanningStage: PlanningAgentLoopStage? = nil,
+            planningDiagnostics: [PlanningStageDiagnostic] = [],
             thinkingDisclosureTitle: String = "思考过程"
         ) {
             self.id = id
@@ -1790,7 +2082,103 @@ public final class ConversationSession {
             self.generationError = generationError
             self.metrics = metrics
             self.statusText = statusText
+            self.planningStages = planningStages
+            self.failedPlanningStage = failedPlanningStage
+            self.planningDiagnostics = planningDiagnostics
             self.thinkingDisclosureTitle = thinkingDisclosureTitle
+        }
+
+        private func planningStepTraceState(for stage: PlanningAgentLoopStage) -> PlanningStepTraceState {
+            let stage = stage.canonicalStage
+            if failedPlanningStage?.canonicalStage == stage {
+                return .failed
+            }
+            if generationError != nil {
+                return .completed
+            }
+            if statusText == "生成完毕" || album != nil {
+                return .completed
+            }
+            if planningStages.last?.canonicalStage == stage {
+                return .inProgress
+            }
+            return .completed
+        }
+
+        private static func planningStepTraceTitle(
+            for stage: PlanningAgentLoopStage,
+            state: PlanningStepTraceState
+        ) -> String {
+            switch state {
+            case .inProgress:
+                switch stage.canonicalStage {
+                case .searchIntent: "正在识别需求"
+                case .searchExecution: "正在搜索"
+                case .itemPlan: "正在确定旅行项目"
+                case .albumBuild: "正在生成专辑"
+                case .finalProse: "正在整理说明"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            case .completed:
+                switch stage.canonicalStage {
+                case .searchIntent: "已识别需求"
+                case .searchExecution: "已执行搜索"
+                case .itemPlan: "已确定旅行项目"
+                case .albumBuild: "已生成专辑"
+                case .finalProse: "已整理说明"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            case .failed:
+                switch stage.canonicalStage {
+                case .searchIntent: "识别需求失败"
+                case .searchExecution: "搜索失败"
+                case .itemPlan: "确定旅行项目失败"
+                case .albumBuild: "生成专辑失败"
+                case .finalProse: "整理说明失败"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            }
+        }
+
+        private static func planningStepTraceDetail(
+            for stage: PlanningAgentLoopStage,
+            state: PlanningStepTraceState
+        ) -> String {
+            switch state {
+            case .inProgress:
+                switch stage.canonicalStage {
+                case .searchIntent: "正在根据创建表单整理旅行需求。"
+                case .searchExecution: "正在执行必要搜索与补搜。"
+                case .itemPlan: "正在从候选结果确定每天项目。"
+                case .albumBuild: "正在由宿主构建旅行专辑。"
+                case .finalProse: "正在基于已保存专辑整理说明。"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            case .completed:
+                switch stage.canonicalStage {
+                case .searchIntent: "已根据创建表单整理旅行需求。"
+                case .searchExecution: "已完成必要搜索与补搜。"
+                case .itemPlan: "已从候选结果确定每天项目。"
+                case .albumBuild: "已生成并保存旅行专辑。"
+                case .finalProse: "已整理简洁说明。"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            case .failed:
+                switch stage.canonicalStage {
+                case .searchIntent: "需求识别未完成，可重新生成。"
+                case .searchExecution: "搜索未完成，可重新生成。"
+                case .itemPlan: "项目计划未完成，可重新生成。"
+                case .albumBuild: "专辑未保存，可重新生成。"
+                case .finalProse: "说明未生成，可重新生成。"
+                case .searchDecomposition, .guideSummary, .albumGeneration:
+                    fatalError("canonicalStage never returns legacy stages")
+                }
+            }
         }
     }
 
@@ -1966,7 +2354,7 @@ public final class ConversationSession {
         for await event in tokens {
             if isStopped(generationID) { break }
             switch event {
-            case .thinking(_, let chunk):
+            case .thinking(let stage, let chunk):
                 if !hasReceivedFirstToken {
                     hasReceivedFirstToken = true
                     messages[assistantIndex].firstTokenLatencyMilliseconds = max(
@@ -1978,10 +2366,19 @@ public final class ConversationSession {
                     }
                 }
                 messages[assistantIndex].thinkingText += chunk
+                if let stage, !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    messages[assistantIndex].planningDiagnostics.append(
+                        PlanningStageDiagnostic(stage: stage, text: chunk)
+                    )
+                }
             case .visibleText(let chunk):
                 messages[assistantIndex].text += chunk
             case .status(let stage):
                 messages[assistantIndex].statusText = stage.statusLineText
+                let canonicalStage = stage.canonicalStage
+                if messages[assistantIndex].planningStages.last != canonicalStage {
+                    messages[assistantIndex].planningStages.append(canonicalStage)
+                }
             }
         }
 
@@ -2041,6 +2438,7 @@ public final class ConversationSession {
             messages[assistantIndex].album = parsed.album
             messages[assistantIndex].generationError = nil
             messages[assistantIndex].metrics = metrics
+            messages[assistantIndex].failedPlanningStage = nil
             // #134 — terminate the in-progress status line on success.
             messages[assistantIndex].statusText = "生成完毕"
         case .parseFailure(let rawResearch, let reason, let metrics):
@@ -2059,12 +2457,13 @@ public final class ConversationSession {
             }
             messages[assistantIndex].album = nil
             messages[assistantIndex].generationError = failureMessage
-            if reason == .searchTaskDecompositionFailed {
+            if reason == .searchTaskDecompositionFailed || reason == .searchExecutionFailed {
                 messages[assistantIndex].text = failureMessage
             } else {
                 messages[assistantIndex].text = "\(failureMessage)\n\n模型输出：\(modelText)"
             }
             messages[assistantIndex].metrics = metrics
+            messages[assistantIndex].failedPlanningStage = messages[assistantIndex].planningStages.last
             // #134 — hide the in-progress status line on failure.
             messages[assistantIndex].statusText = nil
         }

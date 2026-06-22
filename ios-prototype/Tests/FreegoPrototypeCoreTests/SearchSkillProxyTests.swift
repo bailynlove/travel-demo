@@ -112,6 +112,74 @@ final class SearchSkillProxyTests: XCTestCase {
             XCTFail("unexpected error: \(error)")
         }
     }
+
+    func testBackendSearchSkillProxyClientKeepsProviderFailureDiagnostics() async {
+        let response = """
+        {
+          "error": "search_provider_failed",
+          "message": "Command failed: flyai ai-search",
+          "llmInference": false,
+          "details": {
+            "exitCode": 2,
+            "stderr": "missing provider credentials",
+            "command": "flyai",
+            "subcommand": "ai-search",
+            "category": "guide",
+            "query": "杭州 两天行程"
+          }
+        }
+        """.data(using: .utf8)!
+        let client = BackendSearchSkillProxyClient(
+            baseURL: URL(string: "https://backend.example.test")!,
+            transport: RecordingSearchHTTPTransport(status: 502, data: response)
+        )
+
+        do {
+            _ = try await client.search(SearchSkillRequest(query: "杭州 两天行程", destination: "杭州"))
+            XCTFail("expected provider failure")
+        } catch let error as SearchSkillProxyError {
+            XCTAssertEqual(error, .providerFailed(
+                "Command failed: flyai ai-search",
+                details: SearchSkillFailureDetails(
+                    exitCode: 2,
+                    stderr: "missing provider credentials",
+                    command: "flyai",
+                    subcommand: "ai-search",
+                    category: "guide",
+                    query: "杭州 两天行程"
+                )
+            ))
+            XCTAssertTrue(String(describing: error).contains("subcommand=ai-search"))
+            XCTAssertTrue(String(describing: error).contains("stderr=missing provider credentials"))
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    /// Bugfix — the model sometimes emits a search task whose query spans
+    /// multiple lines (malformed "思考过程" around the JSON). A newline in the
+    /// query breaks the backend FlyAI CLI invocation. The decoded request must
+    /// collapse whitespace to a single line so the backend never receives a
+    /// multi-line query, and the in-app recorded/displayed query stays clean.
+    func testSearchSkillRequestSanitizesNewlinesInQueryAndDestination() throws {
+        let json = """
+        {
+          "query": "2天1夜的杭州西湖周边日落观景点\\n及休闲午餐推荐，适合情侣和素食者的行程规划\\n",
+          "destination": "杭\\n州",
+          "category": "guide",
+          "limit": 2
+        }
+        """.data(using: .utf8)!
+
+        let request = try JSONDecoder().decode(SearchSkillRequest.self, from: json)
+
+        XCTAssertFalse(request.query.contains("\n"), "decoded query must not contain a newline")
+        XCTAssertFalse(request.query.contains("\r"))
+        XCTAssertEqual(request.query, "2天1夜的杭州西湖周边日落观景点 及休闲午餐推荐，适合情侣和素食者的行程规划")
+        XCTAssertEqual(request.destination, "杭 州", "decoded destination newlines collapse to a single space")
+        XCTAssertEqual(request.category, "guide")
+        XCTAssertEqual(request.limit, 2)
+    }
 }
 
 actor RecordingSearchHTTPTransport: SearchSkillHTTPTransport {
@@ -151,6 +219,40 @@ actor RecordingSearchSkillProxyClient: SearchSkillProxyClient {
         requests.append(request)
         if let error { throw error }
         return results
+    }
+}
+
+actor FlakySearchSkillProxyClient: SearchSkillProxyClient {
+    private(set) var requests: [SearchSkillRequest] = []
+    private var failuresRemaining: Int
+    private let results: [SearchSkillResult]
+
+    init(failuresBeforeSuccess: Int, results: [SearchSkillResult]) {
+        self.failuresRemaining = failuresBeforeSuccess
+        self.results = results
+    }
+
+    func search(_ request: SearchSkillRequest) async throws -> [SearchSkillResult] {
+        requests.append(request)
+        if failuresRemaining > 0 {
+            failuresRemaining -= 1
+            throw SearchSkillProxyError.providerFailed("transient search failure")
+        }
+        return results
+    }
+}
+
+actor CategoryAwareSearchSkillProxyClient: SearchSkillProxyClient {
+    private(set) var requests: [SearchSkillRequest] = []
+    private let resultsByCategory: [String: [SearchSkillResult]]
+
+    init(resultsByCategory: [String: [SearchSkillResult]]) {
+        self.resultsByCategory = resultsByCategory
+    }
+
+    func search(_ request: SearchSkillRequest) async throws -> [SearchSkillResult] {
+        requests.append(request)
+        return resultsByCategory[request.category] ?? []
     }
 }
 
